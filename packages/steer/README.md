@@ -149,6 +149,7 @@ Each row has a test in `src/coverage.test.ts`.
 | oxlint missing                                     | not covered    | announced                                                                                                                                |
 | broken lint config, or a plugin that will not load | not covered    | announced; before this, it passed as clean                                                                                               |
 | a path the lint config ignores                     | not covered    | announced; before this, it passed as clean                                                                                               |
+| a file outside the project, or inside node_modules | not covered    | announced; no config or oxlint from there is run (`src/boundary.test.ts`)                                                                |
 | a new directory                                    | covered        | created for the scratch copy, then removed                                                                                               |
 | a fresh git worktree with no install               | not covered    | the hook command is not there yet, so it fails and Claude Code shows the error                                                           |
 | a monorepo subpackage                              | covered        | nearest config wins, including when the session starts inside the subpackage                                                             |

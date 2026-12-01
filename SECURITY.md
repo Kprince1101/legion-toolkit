@@ -42,9 +42,11 @@ repo as the working directory and `shell: false`: `tsc --noEmit`,
 `git log` and `git remote get-url origin`, the dependency audit above, and
 `expo-doctor` on Expo projects. `tsc`, the linters, `prettier` and
 `expo-doctor` are the copies in your `node_modules/.bin`; `git` and the
-package manager come from your `PATH`. Running your test script and your
-lint config means running the repo's own code, so audit only repos you
-would run the tests of. It writes only the report files you name with
+package manager come from your `PATH`. To count rules it also imports
+`eslint-plugin-legion` (or `legion-toolkit/eslint-plugin`) as your repo
+resolves it, looking in the repo and up to eight parent directories.
+Running your test script, your lint config and that plugin means running
+the repo's own code, so audit only repos you would run the tests of. It writes only the report files you name with
 `--md` and `--json`, and `legion-audit suppress` writes
 `.legion-suppressions.json`.
 
@@ -144,7 +146,17 @@ entry out.
 
 Claude Code runs that command before and after every `Write`, `Edit`,
 `MultiEdit` and `Bash` call, and before every `NotebookEdit`, with the tool
-call as JSON on stdin. Each run:
+call as JSON on stdin. The before-call run is a `PreToolUse` hook, so it
+happens before Claude Code asks you to approve the call, and runs even if
+you then deny it.
+
+Only files inside the project are checked: `$CLAUDE_PROJECT_DIR`, which
+Claude Code sets, and not under any `node_modules`. For a `.ts` or `.js`
+file outside that, or a `Bash` command whose working directory is outside
+it, the hook reads no config, runs nothing, writes nothing, and says it
+did not check. So a proposed write into a cloned third-party repo,
+vendored code or a dependency can never make it run that directory's
+`oxlint` or lint plugins. Inside the project, each run:
 
 - **Reads** the payload, the file being written, and the nearest oxlint
   config (`.oxlintrc.json`, `.oxlintrc.jsonc`, `oxlint.config.ts` or
@@ -160,10 +172,14 @@ call as JSON on stdin. Each run:
   directory (`.legion-steer-XXXXXX/`) created beside the target and deleted
   as soon as oxlint returns; for a file in a directory that does not exist
   yet, that directory is created first and removed again if it is still
-  empty. After a write, `<file>` is the file itself. oxlint loads your
-  config, including its `jsPlugins`, which is your code running.
+  empty. This happens before you approve the write, so a file watcher (a
+  dev server, a test runner in watch mode) can see the scratch copy for
+  that moment. After a write, `<file>` is the file itself. oxlint loads
+  your config, including its `jsPlugins`, which is your code running.
 - **Runs `git`, read-only, for `Bash` calls**, to list what the command
-  changed. Before the command:
+  changed. Every call is `git -c core.fsmonitor=false ...`, so a
+  repository's own config cannot make these commands run an fsmonitor
+  program. Before the command:
   - `git rev-parse --verify -q HEAD`
 
   After it:
@@ -176,7 +192,9 @@ call as JSON on stdin. Each run:
   - `git show <sha>:<path>`, for the prior content of each changed file
 
   Then oxlint on each changed `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`,
-  `.mjs` or `.cjs` file.
+  `.mjs` or `.cjs` file inside the project. `git status` lists untracked
+  files too, which is slow in a very large repo; `init --no-hooks` avoids
+  the hook altogether.
 
 - **Writes** one small JSON file per tool call to
   `<tmpdir>/legion-steer-<uid>/<tool_use_id>.json` (`<tmpdir>` is
@@ -186,7 +204,8 @@ call as JSON on stdin. Each run:
   The directory is created mode `0700` and each file `0600`; a directory
   there that is a symlink or belongs to another user is refused, and the
   write goes unchecked (announced) instead. The after-call run deletes the
-  file.
+  file; if it never fires (Claude Code stopped mid-call), the file stays
+  until your temp folder is cleared or you delete it (below).
 - **Answers** with an exit code, stderr text and JSON on stdout. Exit 2
   blocks the write. It never changes the file being written and writes
   nothing else in your repo.

@@ -19,6 +19,12 @@ The hook command is now
 have it fetched from the registry on a tool call. Re-run `legion-steer init`
 to switch; it replaces the old entry.
 
+The hook runs before you approve a call, so it now checks only files inside
+the project (`$CLAUDE_PROJECT_DIR`) and outside `node_modules`. A proposed
+write anywhere else, or a Bash command run from outside the project, is
+announced and nothing from that directory (its lint config, plugins or
+`oxlint`) is run. Its `git` calls pass `-c core.fsmonitor=false`.
+
 Hook state moves to a per-user `legion-steer-<uid>` directory in the temp
 folder, created `0700` with `0600` files, and a directory there that is a
 symlink or someone else's is refused. A directory the hook creates for a
