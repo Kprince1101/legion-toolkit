@@ -12,9 +12,14 @@ import { parseSteerArgs } from './cli-args.js';
 import type { SteerArgs } from './cli-args.js';
 import { getErrorMessage } from './errors.js';
 import { hookResponse } from './respond.js';
-import { registerHooks } from './settings.js';
-import { checkManagedBlock, writeManagedBlock } from './managed.js';
-import { resolveTargets } from './targets.js';
+import { registerHooks, SETTINGS_FILE, unregisterHooks } from './settings.js';
+import {
+  checkManagedBlock,
+  removeManagedBlock,
+  writeManagedBlock,
+} from './managed.js';
+import { resolveTargets, TARGETS } from './targets.js';
+import type { SteerTarget } from './targets.js';
 
 const PRESETS: Record<string, LegionConfig> = {
   recommended,
@@ -24,7 +29,7 @@ const PRESETS: Record<string, LegionConfig> = {
 
 export { PRESETS };
 
-export const HELP = `legion-steer <init|check> [options]
+export const HELP = `legion-steer <init|check|remove> [options]
 
 Writes a managed block into your agent instruction files, generated from the
 rules this repo actually enforces. A rule the config does not enforce cannot
@@ -33,13 +38,15 @@ appear in the block, so the steering cannot drift from the enforcement.
 Commands
   init      write or refresh the block, and register the Claude Code hooks
   check     exit 1 if the block is missing or out of date (for CI)
+  remove    take out every block and hook entry init added, nothing else
   hook      the hook handler itself; reads the hook payload on stdin
 
 Options
   --root <dir>        repo root (default: cwd)
   --preset <name>     recommended | strict | reactNative (default: recommended)
   --targets <ids>     comma separated: agents,junie,cursor,copilot
-                      (default: whichever are already present)
+                      (default: whichever are already present; every one
+                      for remove)
   --lint <command>    the lint command to name in the block
   --no-hooks          skip registering hooks in .claude/settings.json
   --help, -h          this text
@@ -75,6 +82,31 @@ const runInit = (args: SteerArgs): number => {
   console.log(
     `\nSteered ${targets.length} file(s) from the ${args.preset} preset.`,
   );
+  return 0;
+};
+
+const removalTargets = (args: SteerArgs): SteerTarget[] => {
+  if (args.targets.length === 0) return TARGETS;
+  return resolveTargets(resolve(args.root), args.targets);
+};
+
+const runRemove = (args: SteerArgs): number => {
+  const root = resolve(args.root);
+  let changed = 0;
+  for (const target of removalTargets(args)) {
+    const result = removeManagedBlock(root, target.file);
+    if (result.outcome === 'absent') continue;
+    changed += 1;
+    console.log(`  ${result.outcome.padEnd(9)} ${result.path}`);
+  }
+  if (args.hooks) {
+    const { removed, deleted } = unregisterHooks(root);
+    for (const entry of removed) console.log(`  unhook    ${entry}`);
+    if (deleted) console.log(`  deleted   ${SETTINGS_FILE}`);
+    changed += removed.length;
+  }
+  if (changed === 0) console.log('legion-steer: nothing to remove');
+  else console.log('\nRemoved everything legion-steer init added.');
   return 0;
 };
 
@@ -123,6 +155,7 @@ const main = async (): Promise<number> => {
   }
   if (args.command === 'check') return runCheck(args);
   if (args.command === 'hook') return runHook(args);
+  if (args.command === 'remove') return runRemove(args);
   return runInit(args);
 };
 

@@ -1,11 +1,204 @@
 # Security
 
-These packages run at development time (lint, audit, config) and have no
-runtime dependencies, which keeps the surface small. Two things still matter:
-`legion-audit` spawns your repo's own tools (`tsc`, `oxlint`/`eslint`, the
-test script, `prettier`, `git`, the package manager's audit) with your repo
-as the working directory, and the lint plugin executes inside your linter.
-Neither reads or sends anything off the machine.
+These packages run at development time (lint, audit, config, agent
+steering). This page lists everything they write, everything they execute,
+and everything that can leave the machine, so you can check it against the
+code before you install.
+
+## What installing does
+
+Nothing runs. No published package has a `preinstall`, `install`,
+`postinstall` or `prepare` script, or a `binding.gyp`, and no published
+package has a third-party runtime dependency: every `dependencies` entry is
+another package from this repo. `scripts/check-supply-chain.ts` fails CI if
+either stops being true.
+
+Peer dependencies name the tools you already run: `eslint`, `oxlint` and
+`prettier`. They are optional everywhere except `legion-prettier-config`,
+which needs `prettier`, so npm 7+ installs `prettier` alongside it if you do
+not have it.
+
+## Network
+
+No package opens a network connection. None imports `http`, `https`, `net`
+or `dns`, or calls `fetch`. Two things they spawn can reach the network, both
+in `legion-audit` and both off by flag:
+
+- the **dependency audit** gate runs your package manager's own audit
+  (`npm audit`, `pnpm audit` or `yarn npm audit`), which sends your
+  dependency list to your registry. `--no-deps-audit` skips it.
+- on an Expo project it runs your installed `expo-doctor`, which queries
+  Expo's servers. `--no-expo-doctor` skips it.
+
+`legion-steer` reaches nothing: `init` and `remove` only read and write
+files, and the hook spawns only `oxlint` and `git` (below).
+
+## legion-audit
+
+Read-only against your source. It spawns your repo's own tools, with your
+repo as the working directory and `shell: false`: `tsc --noEmit`,
+`oxlint`/`eslint --format json .`, `eslint --print-config`, your `test`
+script through your package manager, `prettier --check .`, `git log` and
+`git remote get-url origin`, the dependency audit above, and `expo-doctor`
+on Expo projects. `tsc`, the linters, `prettier` and `expo-doctor` are the
+copies in your `node_modules/.bin`; `git` and the package manager come from
+your `PATH`. It writes only the report files you name with `--md` and
+`--json`, and `legion-audit suppress` writes `.legion-suppressions.json`.
+
+## legion-init
+
+Prints a plan and writes nothing unless you pass `--yes`. With it, it
+creates `.oxlintrc.json` (or `eslint.config.mjs`) and `tsconfig.json` when
+they are missing, adds an `extends` entry to an existing `.oxlintrc.json`,
+and adds the `prettier` key and missing `lint` and `audit` scripts to
+`package.json`, rewriting that file as 2-space JSON. It never runs anything
+and installs nothing: it prints the install command for you to run.
+
+## eslint-plugin-legion and legion-rules
+
+Pure functions that run inside your linter, in its process. They read the
+AST they are given and nothing else.
+
+## legion-steer
+
+`legion-steer` writes into your repo and registers a Claude Code hook, so
+here is all of it.
+
+### What `init` writes
+
+`legion-steer init` executes nothing. It renders a block of text from a
+preset bundled in the package and writes these files, creating a missing
+file and its parent directories:
+
+| file                              | written when                                      |
+| --------------------------------- | ------------------------------------------------- |
+| `AGENTS.md`                       | it exists, or none of the other three are present |
+| `.junie/guidelines.md`            | `.junie/` exists                                  |
+| `.cursor/rules/legion.mdc`        | `.cursor/` exists                                 |
+| `.github/copilot-instructions.md` | it exists                                         |
+| `.claude/settings.json`           | always, unless `--no-hooks`                       |
+
+`--targets agents,junie,cursor,copilot` picks the instruction files
+explicitly instead.
+
+In the instruction files it writes only its block, between its markers:
+
+```md
+<!-- legion-steer:start -->
+
+...
+<!-- legion-steer:end -->
+```
+
+A file without the markers gets a newline and the block appended to the
+end. A file with them gets only that region replaced. Nothing outside the
+markers is changed.
+
+In `.claude/settings.json` it adds two entries and changes nothing else:
+the rest of the file, including your own hooks and its formatting, stays
+byte for byte as it was. It does not touch `.claude/settings.local.json`,
+`~/.claude/settings.json` or any other file.
+
+```json
+"hooks": {
+  "PreToolUse": [
+    {
+      "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash",
+      "hooks": [
+        {
+          "type": "command",
+          "command": "\"$CLAUDE_PROJECT_DIR\"/node_modules/.bin/legion-steer hook"
+        }
+      ]
+    }
+  ],
+  "PostToolUse": [
+    {
+      "matcher": "Write|Edit|MultiEdit|Bash",
+      "hooks": [
+        {
+          "type": "command",
+          "command": "\"$CLAUDE_PROJECT_DIR\"/node_modules/.bin/legion-steer hook"
+        }
+      ]
+    }
+  ]
+}
+```
+
+The command is the copy of `legion-steer` installed in your project, by
+path. It is deliberately not `npx`: with the package missing, `npx` would
+look it up on the registry (and without `--no`, download and run it). If
+the file is missing, the hook fails and Claude Code shows the error. Versions
+before 0.6 registered `npx legion-steer hook`; `init` and `remove` both take
+that entry out.
+
+### What the hook runs
+
+Claude Code runs that command before and after every `Write`, `Edit`,
+`MultiEdit` and `Bash` call, and before every `NotebookEdit`, with the tool
+call as JSON on stdin. Each run:
+
+- **Reads** the payload, the file being written, and the nearest oxlint
+  config (`.oxlintrc.json`, `.oxlintrc.jsonc`, `oxlint.config.ts` or
+  `oxlint.config.mts`) walking up from that file's directory, which can be
+  above the repo root if the repo has none.
+- **Runs `oxlint --format json <file>`**, where `oxlint` is the first
+  `node_modules/.bin/oxlint` found walking up at most eight directories from
+  that config's directory (then from the project root), with `shell: false` and the config's
+  directory as the working directory. Before a write, `<file>` is a scratch
+  copy of what is about to be written, in a temporary directory
+  (`.legion-steer-XXXXXX/`) created beside the target and deleted, along
+  with any directory created to hold it, as soon as oxlint returns. After a
+  write, `<file>` is the file itself. oxlint loads your config, including
+  its `jsPlugins`.
+- **Runs `git`, read-only, for `Bash` calls**, to list what the command
+  changed: `git rev-parse --verify -q HEAD` before; after,
+  `git rev-parse --show-toplevel`, `git status --porcelain=v1 -z
+--untracked-files=all`, `git rev-parse --verify -q HEAD`, `git cat-file -e
+<sha>^{commit}`, `git diff --name-only -z <sha>` or `git ls-files -z`, and
+  `git show <sha>:<path>` for the prior content of each changed file. Then
+  oxlint on each changed `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`,
+  `.mjs` or `.cjs` file.
+- **Writes** one small JSON file per tool call to
+  `$TMPDIR/legion-steer/<tool_use_id>.json`, so the after-call run knows
+  what the before-call run saw: a status, a timestamp, the `HEAD` sha for
+  `Bash`, and, for an edit it could not check in advance, the file's
+  content before the edit. The after-call run deletes it.
+- **Answers** with an exit code, stderr text and JSON on stdout. Exit 2
+  blocks the write. It never changes the file being written and writes
+  nothing else in your repo.
+
+Nothing else is executed, and nothing is sent anywhere. With
+`init --no-hooks` none of this is registered.
+
+### How to remove it
+
+```sh
+npx legion-steer remove
+```
+
+That takes out the marker block from all four instruction files and every
+hook entry whose command is `legion-steer`'s, and nothing else. A file or
+directory that `init` created and that is left empty is deleted, so after
+`init` then `remove` the repo is byte-identical to before; `src/remove.test.ts`
+proves it, including for files that already had your content. Two cases it
+cannot tell apart from ones it created: a file that was empty before `init`
+is deleted, and an empty `hooks` object or event list in
+`.claude/settings.json` that `init` filled is removed.
+
+Then, if you want nothing left:
+
+```sh
+rm -rf "${TMPDIR:-/tmp}/legion-steer"   # hook state, normally already empty
+npm uninstall legion-steer              # or legion-toolkit; yarn remove / pnpm remove
+```
+
+By hand, the same thing is: delete everything from
+`<!-- legion-steer:start -->` to `<!-- legion-steer:end -->` in the four
+files above, delete the two `hooks` entries whose command ends in
+`legion-steer hook` from `.claude/settings.json`, and delete any of those
+files or directories that are now empty and were not there before.
 
 ## Reporting
 

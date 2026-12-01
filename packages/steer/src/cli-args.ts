@@ -1,7 +1,7 @@
 const PRESET_NAMES = new Set(['recommended', 'strict', 'reactNative']);
 
 export interface SteerArgs {
-  command: 'init' | 'check' | 'hook' | 'help';
+  command: 'init' | 'check' | 'hook' | 'remove' | 'help';
   root: string;
   preset: string;
   targets: string[];
@@ -36,6 +36,7 @@ export const parseSteerArgs = (argv: string[]): SteerArgs => {
     if (arg === 'init') args.command = 'init';
     else if (arg === 'check') args.command = 'check';
     else if (arg === 'hook') args.command = 'hook';
+    else if (arg === 'remove') args.command = 'remove';
     else if (arg === '--help' || arg === '-h') args.command = 'help';
     else if (arg === '--no-hooks') args.hooks = false;
     else if (arg === '--root') {

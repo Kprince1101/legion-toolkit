@@ -1,24 +1,33 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
+import {
+  indentUnit,
+  insertChild,
+  memberOf,
+  parseJsonText,
+  removeChild,
+  serialize,
+} from './json-text.js';
+import type { JsonNode } from './json-text.js';
 
 export const SETTINGS_FILE = join('.claude', 'settings.json');
 
-export const HOOK_COMMAND = 'npx legion-steer hook';
+export const HOOK_COMMAND =
+  '"$CLAUDE_PROJECT_DIR"/node_modules/.bin/legion-steer hook';
 
-interface HookEntry {
-  type?: string;
-  command?: string;
-}
+export const LEGACY_COMMANDS = ['npx legion-steer hook'];
 
-interface Matcher {
-  matcher?: string;
-  hooks?: HookEntry[];
-}
+const OURS = new Set([HOOK_COMMAND, ...LEGACY_COMMANDS]);
 
-interface Settings {
-  hooks?: Record<string, Matcher[]>;
-  [key: string]: unknown;
-}
+const EMPTY_SETTINGS = '{}\n';
 
 export const WANTED: Array<[string, string]> = [
   ['PreToolUse', 'Write|Edit|MultiEdit|NotebookEdit|Bash'],
@@ -30,73 +39,268 @@ export interface HookChanges {
   removed: string[];
 }
 
-const isOurs = (hook: HookEntry): boolean => hook.command === HOOK_COMMAND;
+interface OurHook {
+  event: string;
+  matcher: string;
+  command: string;
+  matcherIndex: number;
+  hookIndex: number;
+}
 
-const hasCommand = (matchers: Matcher[], matcher: string): boolean =>
-  matchers.some(
-    (entry) => entry.matcher === matcher && (entry.hooks ?? []).some(isOurs),
+interface HookPath {
+  root: JsonNode;
+  hooks: JsonNode;
+  list: JsonNode;
+  entry: JsonNode;
+  inner: JsonNode;
+}
+
+const unparseable = (): Error =>
+  new Error(
+    `${SETTINGS_FILE} could not be parsed as JSON, so it was left untouched.`,
   );
 
-const withoutStale = (
-  event: string,
-  matchers: Matcher[],
-  keep: string,
-): { matchers: Matcher[]; removed: string[] } => {
-  const removed: string[] = [];
-  const kept: Matcher[] = [];
-  for (const entry of matchers) {
-    const hooks = entry.hooks ?? [];
-    if (entry.matcher === keep || !hooks.some(isOurs)) {
-      kept.push(entry);
-      continue;
-    }
-    removed.push(`${event} ${entry.matcher ?? '*'}`);
-    const others = hooks.filter((hook) => !isOurs(hook));
-    if (others.length > 0) kept.push({ ...entry, hooks: others });
+const misshapen = (what: string): Error =>
+  new Error(
+    `${SETTINGS_FILE} has ${what} that is not the shape Claude Code uses, so it was left untouched.`,
+  );
+
+const parseSettings = (text: string): JsonNode => {
+  try {
+    return parseJsonText(text);
+  } catch {
+    throw unparseable();
   }
-  return { matchers: kept, removed };
 };
+
+const valueOf = (text: string, node: JsonNode): unknown =>
+  JSON.parse(text.slice(node.start, node.end));
+
+const commandOf = (text: string, node: JsonNode): string => {
+  const command = memberOf(node, 'command')?.value;
+  if (command === undefined) return '';
+  const value = valueOf(text, command);
+  if (typeof value !== 'string') return '';
+  return value;
+};
+
+const matcherOf = (text: string, node: JsonNode): string => {
+  const matcher = memberOf(node, 'matcher')?.value;
+  if (matcher === undefined) return '*';
+  return String(valueOf(text, matcher));
+};
+
+const hooksIn = (text: string, event: string, list: JsonNode): OurHook[] => {
+  if (list.kind !== 'array') return [];
+  return list.items.flatMap((entry, matcherIndex) => {
+    const inner = memberOf(entry, 'hooks')?.value;
+    if (inner?.kind !== 'array') return [];
+    return inner.items.flatMap((hook, hookIndex) => {
+      const command = commandOf(text, hook);
+      if (!OURS.has(command)) return [];
+      const matcher = matcherOf(text, entry);
+      return [{ event, matcher, command, matcherIndex, hookIndex }];
+    });
+  });
+};
+
+export const findOurHooks = (text: string): OurHook[] => {
+  const hooks = memberOf(parseSettings(text), 'hooks')?.value;
+  if (hooks?.kind !== 'object') return [];
+  return hooks.members.flatMap((member) =>
+    hooksIn(text, member.key, member.value),
+  );
+};
+
+const pathTo = (text: string, hook: OurHook): HookPath => {
+  const root = parseSettings(text);
+  const hooks = memberOf(root, 'hooks')?.value;
+  const list = memberOf(hooks ?? root, hook.event)?.value;
+  const entry = list?.kind === 'array' && list.items[hook.matcherIndex];
+  const inner = entry && memberOf(entry, 'hooks')?.value;
+  if (!hooks || !list || !entry || !inner) throw misshapen('a hook entry');
+  return { root, hooks, list, entry, inner };
+};
+
+const memberIndex = (node: JsonNode, key: string): number => {
+  if (node.kind !== 'object') return -1;
+  return node.members.findLastIndex((member) => member.key === key);
+};
+
+const childCount = (node: JsonNode): number => {
+  if (node.kind === 'object') return node.members.length;
+  if (node.kind === 'array') return node.items.length;
+  return 0;
+};
+
+const dropHooksIfEmpty = (text: string): string => {
+  const root = parseSettings(text);
+  const hooks = memberOf(root, 'hooks')?.value;
+  if (hooks === undefined || childCount(hooks) > 0) return text;
+  return removeChild(text, root, memberIndex(root, 'hooks'));
+};
+
+const dropEventIfEmpty = (text: string, event: string): string => {
+  const hooks = memberOf(parseSettings(text), 'hooks')?.value;
+  const list = hooks && memberOf(hooks, event)?.value;
+  if (!hooks || !list || childCount(list) > 0) return text;
+  return dropHooksIfEmpty(removeChild(text, hooks, memberIndex(hooks, event)));
+};
+
+export const removeHook = (text: string, hook: OurHook): string => {
+  const path = pathTo(text, hook);
+  if (childCount(path.inner) > 1) {
+    return removeChild(text, path.inner, hook.hookIndex);
+  }
+  return dropEventIfEmpty(
+    removeChild(text, path.list, hook.matcherIndex),
+    hook.event,
+  );
+};
+
+const labelOf = (hook: OurHook): string => `${hook.event} ${hook.matcher}`;
+
+export const stripHooks = (
+  text: string,
+  shouldRemove: (hook: OurHook) => boolean,
+): { text: string; removed: string[] } => {
+  const removed: string[] = [];
+  let current = text;
+  let target = findOurHooks(current).findLast(shouldRemove);
+  while (target !== undefined) {
+    current = removeHook(current, target);
+    removed.unshift(labelOf(target));
+    target = findOurHooks(current).findLast(shouldRemove);
+  }
+  return { text: current, removed };
+};
+
+const isWanted = (hook: OurHook): boolean =>
+  hook.command === HOOK_COMMAND &&
+  WANTED.some(
+    ([event, matcher]) => hook.event === event && hook.matcher === matcher,
+  );
+
+const entryFor = (matcher: string): Record<string, unknown> => ({
+  matcher,
+  hooks: [{ type: 'command', command: HOOK_COMMAND }],
+});
+
+export const addHook = (
+  text: string,
+  event: string,
+  matcher: string,
+): string => {
+  const unit = indentUnit(text);
+  const root = parseSettings(text);
+  if (root.kind !== 'object') throw misshapen('a top level');
+  const hooks = memberOf(root, 'hooks')?.value;
+  if (hooks === undefined) {
+    const value = serialize({ [event]: [entryFor(matcher)] }, unit);
+    return insertChild(text, root, `"hooks": ${value}`);
+  }
+  if (hooks.kind !== 'object') throw misshapen('a "hooks" value');
+  const list = memberOf(hooks, event)?.value;
+  if (list === undefined) {
+    const value = serialize([entryFor(matcher)], unit);
+    return insertChild(text, hooks, `${JSON.stringify(event)}: ${value}`);
+  }
+  if (list.kind !== 'array') throw misshapen(`a "${event}" value`);
+  return insertChild(text, list, serialize(entryFor(matcher), unit));
+};
+
+export const mergeSettingsText = (
+  text: string,
+): { text: string } & HookChanges => {
+  const pruned = stripHooks(text, (hook) => !isWanted(hook));
+  let current = pruned.text;
+  const added: string[] = [];
+  for (const [event, matcher] of WANTED) {
+    const present = findOurHooks(current).some(
+      (hook) =>
+        isWanted(hook) && hook.event === event && hook.matcher === matcher,
+    );
+    if (present) continue;
+    current = addHook(current, event, matcher);
+    added.push(`${event} ${matcher}`);
+  }
+  return { text: current, added, removed: pruned.removed };
+};
+
+export const unmergeSettingsText = (
+  text: string,
+): { text: string; removed: string[] } => stripHooks(text, () => true);
+
+interface HookEntry {
+  type?: string;
+  command?: string;
+}
+
+interface Matcher {
+  matcher?: string;
+  hooks?: HookEntry[];
+}
+
+export interface Settings {
+  hooks?: Record<string, Matcher[]>;
+  [key: string]: unknown;
+}
 
 export const mergeSettings = (
   settings: Settings,
 ): { settings: Settings } & HookChanges => {
-  const hooks = { ...(settings.hooks ?? {}) };
-  const added: string[] = [];
-  const removed: string[] = [];
-  for (const [event, matcher] of WANTED) {
-    const pruned = withoutStale(event, hooks[event] ?? [], matcher);
-    removed.push(...pruned.removed);
-    const existing = [...pruned.matchers];
-    if (!hasCommand(existing, matcher)) {
-      existing.push({
-        matcher,
-        hooks: [{ type: 'command', command: HOOK_COMMAND }],
-      });
-      added.push(`${event} ${matcher}`);
-    }
-    hooks[event] = existing;
-  }
-  return { settings: { ...settings, hooks }, added, removed };
+  const merged = mergeSettingsText(`${serialize(settings, '  ')}\n`);
+  return {
+    settings: JSON.parse(merged.text) as Settings,
+    added: merged.added,
+    removed: merged.removed,
+  };
+};
+
+const settingsPath = (root: string): string => join(root, SETTINGS_FILE);
+
+export const readSettingsText = (root: string): string | null => {
+  const path = settingsPath(root);
+  if (!existsSync(path)) return null;
+  return readFileSync(path, 'utf8');
 };
 
 export const readSettings = (root: string): Settings => {
-  const path = join(root, SETTINGS_FILE);
-  if (!existsSync(path)) return {};
-  try {
-    return JSON.parse(readFileSync(path, 'utf8')) as Settings;
-  } catch {
-    throw new Error(
-      `${SETTINGS_FILE} could not be parsed as JSON, so it was left untouched.`,
-    );
-  }
+  const text = readSettingsText(root);
+  if (text === null) return {};
+  parseSettings(text);
+  return JSON.parse(text) as Settings;
 };
 
 export const registerHooks = (root: string): HookChanges => {
-  const current = readSettings(root);
-  const { settings, added, removed } = mergeSettings(current);
-  if (added.length === 0 && removed.length === 0) return { added, removed };
-  const path = join(root, SETTINGS_FILE);
+  const before = readSettingsText(root) ?? EMPTY_SETTINGS;
+  const { text, added, removed } = mergeSettingsText(before);
+  if (text === before) return { added, removed };
+  const path = settingsPath(root);
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, `${JSON.stringify(settings, null, 2)}\n`);
+  writeFileSync(path, text);
   return { added, removed };
+};
+
+const removeIfEmpty = (directory: string): void => {
+  if (existsSync(directory) && readdirSync(directory).length === 0) {
+    rmdirSync(directory);
+  }
+};
+
+export const unregisterHooks = (
+  root: string,
+): { removed: string[]; deleted: boolean } => {
+  const before = readSettingsText(root);
+  if (before === null) return { removed: [], deleted: false };
+  const { text, removed } = unmergeSettingsText(before);
+  if (text === before) return { removed, deleted: false };
+  const path = settingsPath(root);
+  if (text !== EMPTY_SETTINGS) {
+    writeFileSync(path, text);
+    return { removed, deleted: false };
+  }
+  rmSync(path);
+  removeIfEmpty(dirname(path));
+  return { removed, deleted: true };
 };

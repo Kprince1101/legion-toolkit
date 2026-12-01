@@ -28,7 +28,6 @@ interface PackageManifest {
   repository?: { directory?: string };
   files?: string[];
   scripts?: Record<string, string>;
-  dependencies?: Record<string, string>;
 }
 
 const failures: string[] = [];
@@ -65,13 +64,6 @@ for (const entry of readdirSync(packagesDir)) {
   if (existsSync(licensePath)) {
     if (readFileSync(licensePath, 'utf8') !== rootLicense) {
       failures.push(`${where}: LICENSE differs from the root LICENSE`);
-    }
-  }
-  for (const [name, range] of Object.entries(pkg.dependencies ?? {})) {
-    if (!name.startsWith('legion-') && name !== 'eslint-plugin-legion') {
-      failures.push(
-        `${where}: runtime dependency "${name}@${range}" is not allowed (zero third-party deps)`,
-      );
     }
   }
 }

@@ -16,12 +16,13 @@
     "test:ci": "jest --ci --maxWorkers=2",
     "check:umbrella": "node scripts/check-umbrella.ts",
     "check:metadata": "node scripts/check-metadata.ts",
+    "check:supply-chain": "node scripts/check-supply-chain.ts",
     "sync:oxlintrc": "node scripts/sync-oxlintrc.ts",
     "check:oxlintrc": "node scripts/sync-oxlintrc.ts --check",
     "audit:self": "pnpm legion-audit --ignore fixtures --no-deps-audit --md AUDIT.md --json audit.json",
     "changeset": "changeset",
     "version": "changeset version",
-    "validate": "pnpm build && pnpm typecheck && pnpm check:oxlintrc && pnpm lint && pnpm format:check && pnpm check:umbrella && pnpm check:metadata && pnpm test:ci",
+    "validate": "pnpm build && pnpm typecheck && pnpm check:oxlintrc && pnpm lint && pnpm format:check && pnpm check:umbrella && pnpm check:metadata && pnpm check:supply-chain && pnpm test:ci",
     "generate:presets": "node scripts/generate-presets.ts"
   },
   "devDependencies": {

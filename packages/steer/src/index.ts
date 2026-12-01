@@ -2,11 +2,19 @@ export { renderBlock, START, END } from './block.js';
 export type { BlockInput } from './block.js';
 export {
   mergeBlock,
+  unmergeBlock,
   writeManagedBlock,
+  removeManagedBlock,
   checkManagedBlock,
   readFileOrEmpty,
 } from './managed.js';
-export type { MergeOutcome, MergeResult, WriteTarget } from './managed.js';
+export type {
+  MergeOutcome,
+  MergeResult,
+  RemoveOutcome,
+  RemoveTarget,
+  WriteTarget,
+} from './managed.js';
 export { TARGETS, detectTargets, resolveTargets } from './targets.js';
 export { parseSteerArgs } from './cli-args.js';
 export type { SteerArgs } from './cli-args.js';
@@ -57,11 +65,15 @@ export { failureResponse, hookResponse, respond } from './respond.js';
 export type { HookResponse } from './respond.js';
 export {
   mergeSettings,
+  mergeSettingsText,
+  unmergeSettingsText,
   registerHooks,
+  unregisterHooks,
   readSettings,
   HOOK_COMMAND,
+  LEGACY_COMMANDS,
   SETTINGS_FILE,
   WANTED,
 } from './settings.js';
-export type { HookChanges } from './settings.js';
+export type { HookChanges, Settings } from './settings.js';
 export type { SteerTarget } from './targets.js';
