@@ -1,8 +1,14 @@
-import { removeManagedBlock, writeManagedBlock } from './managed.js';
+import { parentsOf, removeManagedBlock, writeManagedBlock } from './managed.js';
 import type { RemoveTarget, WriteTarget } from './managed.js';
-import { registerHooks, unregisterHooks } from './settings.js';
+import { registerHooks, SETTINGS_FILE, unregisterHooks } from './settings.js';
 import type { HookChanges } from './settings.js';
-import { forgetCreated, readCreated, recordCreated } from './state.js';
+import {
+  NOTHING_CREATED,
+  readCreated,
+  recordCreated,
+  withoutHandled,
+  writeCreated,
+} from './state.js';
 import type { SteerTarget } from './targets.js';
 
 export interface InitResult {
@@ -47,14 +53,26 @@ export const initRepo = (
   };
 };
 
+const handledPaths = (targets: SteerTarget[], hooks: boolean): Set<string> => {
+  const handled = new Set<string>();
+  for (const target of targets) {
+    handled.add(target.file);
+    for (const parent of parentsOf(target.file)) handled.add(parent);
+  }
+  if (hooks) {
+    handled.add(SETTINGS_FILE);
+    for (const parent of parentsOf(SETTINGS_FILE)) handled.add(parent);
+  }
+  return handled;
+};
+
 export const removeRepo = (
   root: string,
   targets: SteerTarget[],
   hooks: boolean,
-  complete: boolean,
 ): RemoveResult => {
   const record = readCreated(root);
-  const created = record ?? { paths: [], keys: [] };
+  const created = record ?? NOTHING_CREATED;
   const paths = new Set(created.paths);
   const files = targets.map((target) =>
     removeManagedBlock(root, target.file, paths),
@@ -66,6 +84,11 @@ export const removeRepo = (
     unhooked = result.removed;
     settingsDeleted = result.deleted;
   }
-  if (complete && hooks) forgetCreated(root);
+  if (record !== null) {
+    writeCreated(
+      root,
+      withoutHandled(record, handledPaths(targets, hooks), hooks),
+    );
+  }
   return { files, unhooked, settingsDeleted, hadRecord: record !== null };
 };

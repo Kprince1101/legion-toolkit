@@ -91,8 +91,7 @@ const removalTargets = (args: SteerArgs): SteerTarget[] => {
 
 const runRemove = (args: SteerArgs): number => {
   const root = resolve(args.root);
-  const complete = args.targets.length === 0;
-  const result = removeRepo(root, removalTargets(args), args.hooks, complete);
+  const result = removeRepo(root, removalTargets(args), args.hooks);
   const touched = result.files.filter((file) => file.outcome !== 'absent');
   for (const file of touched) {
     console.log(`  ${file.outcome.padEnd(9)} ${file.path}`);

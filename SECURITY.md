@@ -97,7 +97,11 @@ is `$XDG_STATE_HOME/legion-steer/repos/<hash>.json`, by default
 `~/.local/state/legion-steer/repos/<hash>.json` (`%LOCALAPPDATA%` on
 Windows), where `<hash>` is a SHA-256 of the repo's real path. The
 directory is created `0700` and the file `0600`; it holds the repo's path
-and that list, nothing else. A full `remove` deletes it.
+and that list, nothing else. Each `remove` drops from the list what it
+handled (the files of the targets it ran on and their directories, and the
+settings file, `.claude/` and keys when it ran on the hooks), and the
+record is deleted once nothing it lists is left. So it stays only after a
+partial `remove` (`--targets`, `--no-hooks`), listing what is still there.
 
 In the instruction files it writes only its block, between its markers:
 
@@ -285,7 +289,7 @@ Then, if you want nothing left:
 
 ```sh
 rm -rf "${TMPDIR:-/tmp}/legion-steer-$(id -u)"   # hook state, normally empty
-rm -rf "${XDG_STATE_HOME:-$HOME/.local/state}/legion-steer"   # init records, gone after remove
+rm -rf "${XDG_STATE_HOME:-$HOME/.local/state}/legion-steer"   # init records, gone once a remove covered everything
 npm uninstall legion-steer              # or legion-toolkit; yarn remove / pnpm remove
 ```
 

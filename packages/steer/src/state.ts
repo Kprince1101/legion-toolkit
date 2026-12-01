@@ -60,13 +60,19 @@ const union = (a: string[], b: string[]): string[] => [
   ...new Set([...a, ...b]),
 ];
 
-export const recordCreated = (root: string, created: Created): boolean => {
-  if (created.paths.length === 0 && created.keys.length === 0) return true;
-  const previous = readCreated(root) ?? NOTHING_CREATED;
+export const forgetCreated = (root: string): void => {
+  rmSync(recordPath(root), { force: true });
+};
+
+export const writeCreated = (root: string, created: Created): boolean => {
+  if (created.paths.length === 0 && created.keys.length === 0) {
+    forgetCreated(root);
+    return true;
+  }
   const next: StateRecord = {
     root: realPath(root),
-    paths: union(previous.paths, created.paths),
-    keys: union(previous.keys, created.keys),
+    paths: created.paths,
+    keys: created.keys,
   };
   try {
     const path = recordPath(root);
@@ -78,6 +84,21 @@ export const recordCreated = (root: string, created: Created): boolean => {
   }
 };
 
-export const forgetCreated = (root: string): void => {
-  rmSync(recordPath(root), { force: true });
+export const recordCreated = (root: string, created: Created): boolean => {
+  if (created.paths.length === 0 && created.keys.length === 0) return true;
+  const previous = readCreated(root) ?? NOTHING_CREATED;
+  return writeCreated(root, {
+    paths: union(previous.paths, created.paths),
+    keys: union(previous.keys, created.keys),
+  });
+};
+
+export const withoutHandled = (
+  created: Created,
+  paths: ReadonlySet<string>,
+  keys: boolean,
+): Created => {
+  const remaining = created.paths.filter((path) => !paths.has(path));
+  if (keys) return { paths: remaining, keys: [] };
+  return { paths: remaining, keys: created.keys };
 };

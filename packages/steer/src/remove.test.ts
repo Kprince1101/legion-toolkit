@@ -85,8 +85,11 @@ const init = (root: string, targets: string[] = []): void => {
 };
 
 const remove = (root: string): void => {
-  removeRepo(root, TARGETS, true, true);
+  removeRepo(root, TARGETS, true);
 };
+
+const byId = (ids: string[]): typeof TARGETS =>
+  TARGETS.filter((target) => ids.includes(target.id));
 
 const CLAUDE_CODE_SETTINGS = `${JSON.stringify(
   {
@@ -291,6 +294,54 @@ describe('legion-steer remove after init', () => {
     expect(readdirSync(root).sort()).toEqual(['.claude', '.cursor']);
     remove(root);
     expect(readCreated(root)).toBeNull();
+  });
+
+  it('drops what a partial remove handled from the record, so a later remove spares the user', () => {
+    const root = repo({});
+    initRepo(root, resolveTargets(root, []), block, false);
+    removeRepo(root, TARGETS, false);
+    expect(readCreated(root)).toBeNull();
+    writeFileSync(join(root, 'AGENTS.md'), '');
+    const before = snapshot(root);
+    initRepo(root, resolveTargets(root, []), block, false);
+    removeRepo(root, TARGETS, false);
+    expect(snapshot(root)).toEqual(before);
+  });
+
+  it('forgets the settings it removed after remove --targets, so a later {} file survives', () => {
+    const root = repo({});
+    init(root);
+    removeRepo(root, byId(['agents']), true);
+    expect(readCreated(root)).toBeNull();
+    expect(snapshot(root)).toEqual({});
+    writeFileSync(join(root, 'AGENTS.md'), '# mine\n');
+    mkdirSync(join(root, '.claude'));
+    writeFileSync(join(root, SETTINGS_FILE), '{}\n');
+    const before = snapshot(root);
+    init(root);
+    remove(root);
+    expect(snapshot(root)).toEqual(before);
+  });
+
+  it('keeps in the record what a partial remove did not handle', () => {
+    const root = repo({ '.cursor/mcp.json': '{}\n' });
+    init(root, ['agents', 'cursor']);
+    removeRepo(root, byId(['agents']), false);
+    expect(readCreated(root)).toEqual({
+      paths: [
+        '.cursor/rules',
+        '.cursor/rules/legion.mdc',
+        '.claude',
+        '.claude/settings.json',
+      ],
+      keys: ['hooks', 'hooks.PreToolUse', 'hooks.PostToolUse'],
+    });
+    remove(root);
+    expect(readCreated(root)).toBeNull();
+    expect(snapshot(root)).toEqual({
+      '.cursor/': '',
+      '.cursor/mcp.json': '{}\n',
+    });
   });
 
   it('deletes nothing when it has no record of what init created', () => {

@@ -81,7 +81,7 @@ export interface WriteTarget {
   created: string[];
 }
 
-const parentsOf = (relative: string): string[] => {
+export const parentsOf = (relative: string): string[] => {
   const parents: string[] = [];
   let current = dirname(relative);
   while (current !== '.' && current !== dirname(current)) {
