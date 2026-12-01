@@ -2,6 +2,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { basename, extname } from 'node:path';
 import { ESLINT_CONFIGS, OXLINT_CONFIGS } from 'legion-audit';
 import type { Finding } from 'legion-audit';
+import { untrustedPlace } from './boundary.js';
 import { reviewBypasses } from './bypass.js';
 import type { BypassReview } from './bypass.js';
 import { changedSince, committedContent, headOf } from './changes.js';
@@ -81,6 +82,13 @@ export const isLintable = (filePath: string): boolean =>
 
 export const isLintConfig = (filePath: string): boolean =>
   LINT_CONFIGS.has(basename(filePath));
+
+const OXLINT_CONFIG_NAME =
+  /^(?:\.oxlintrc(?:\.jsonc?)?|oxlint\.config\.[cm]?[jt]s)$/i;
+
+export const isOxlintConfig = (filePath: string): boolean =>
+  OXLINT_CONFIGS.includes(basename(filePath)) ||
+  OXLINT_CONFIG_NAME.test(basename(filePath));
 
 export const parsePayload = (raw: string): HookPayload => {
   try {
@@ -320,6 +328,13 @@ const prefixed = (
   ),
 });
 
+const skippedNotices = (skipped: number): string[] => {
+  if (skipped === 0) return [];
+  return [
+    `${skipped} changed file(s) outside the project or inside node_modules were not checked, and no lint config or oxlint from there was run`,
+  ];
+};
+
 const postBash = (root: string, payload: HookPayload): HookVerdict => {
   const marker = takeMarker(payload);
   if (marker?.status !== 'started') {
@@ -330,11 +345,15 @@ const postBash = (root: string, payload: HookPayload): HookVerdict => {
   }
   const changes = changedSince(root, marker.at, marker.head ?? '');
   if (!changes.ok) return stepAside(changes.reason, 'they were not checked');
+  const lintable = changes.files.filter(isLintable);
+  const written = lintable.filter(
+    (file) => untrustedPlace(root, file) === null,
+  );
   const notices = [
     ...changes.notices,
     ...changes.files.flatMap((file) => configNotices(root, file)),
+    ...skippedNotices(lintable.length - written.length),
   ];
-  const written = changes.files.filter(isLintable);
   if (written.length === 0) {
     return allow('the command wrote no lintable files', notices);
   }
@@ -369,6 +388,10 @@ const evaluateBash = (
   event: string,
   payload: HookPayload,
 ): HookVerdict => {
+  const untrusted = untrustedPlace(root, root);
+  if (untrusted !== null) {
+    return untrustedVerdict(event, `the command runs ${untrusted}`);
+  }
   if (event === 'PreToolUse') {
     writeMarker(payload, {
       status: 'started',
@@ -387,6 +410,14 @@ const evaluateBash = (
   );
 };
 
+const untrustedVerdict = (event: string, reason: string): HookVerdict => {
+  if (event !== 'PreToolUse') return allow(reason);
+  return stepAside(
+    reason,
+    'it was not checked, and no lint config or oxlint from there was run',
+  );
+};
+
 const evaluateFile = (
   root: string,
   event: string,
@@ -401,10 +432,20 @@ const evaluateFile = (
     );
   }
   const absolute = resolveIn(root, filePath);
+  const untrusted = untrustedPlace(root, absolute);
+  if (untrusted !== null && isLintable(absolute)) {
+    return untrustedVerdict(event, `the file is ${untrusted}`);
+  }
   if (event === 'PreToolUse') {
     const notices = configNotices(root, absolute);
     if (!isLintable(absolute)) {
       return allow('not a file the linter checks', notices);
+    }
+    if (isOxlintConfig(absolute)) {
+      return allow('oxlint would run a copy of this config', [
+        ...notices,
+        `${displayPath(root, absolute)} is an oxlint config, which oxlint runs, so it is linted only after it lands and never copied before you approve it`,
+      ]);
     }
     return withNotices(preWrite(root, tool, payload, absolute), notices);
   }

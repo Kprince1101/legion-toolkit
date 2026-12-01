@@ -12,9 +12,13 @@ import { parseSteerArgs } from './cli-args.js';
 import type { SteerArgs } from './cli-args.js';
 import { getErrorMessage } from './errors.js';
 import { hookResponse } from './respond.js';
-import { registerHooks } from './settings.js';
-import { checkManagedBlock, writeManagedBlock } from './managed.js';
-import { resolveTargets } from './targets.js';
+import { initRepo, removeRepo } from './lifecycle.js';
+import type { InitResult } from './lifecycle.js';
+import { SETTINGS_FILE } from './settings.js';
+import { checkManagedBlock } from './managed.js';
+import { recordPath } from './state.js';
+import { resolveTargets, TARGETS } from './targets.js';
+import type { SteerTarget } from './targets.js';
 
 const PRESETS: Record<string, LegionConfig> = {
   recommended,
@@ -24,7 +28,7 @@ const PRESETS: Record<string, LegionConfig> = {
 
 export { PRESETS };
 
-export const HELP = `legion-steer <init|check> [options]
+export const HELP = `legion-steer <init|check|remove> [options]
 
 Writes a managed block into your agent instruction files, generated from the
 rules this repo actually enforces. A rule the config does not enforce cannot
@@ -33,13 +37,15 @@ appear in the block, so the steering cannot drift from the enforcement.
 Commands
   init      write or refresh the block, and register the Claude Code hooks
   check     exit 1 if the block is missing or out of date (for CI)
+  remove    take out every block and hook entry init added, nothing else
   hook      the hook handler itself; reads the hook payload on stdin
 
 Options
   --root <dir>        repo root (default: cwd)
   --preset <name>     recommended | strict | reactNative (default: recommended)
   --targets <ids>     comma separated: agents,junie,cursor,copilot
-                      (default: whichever are already present)
+                      (default: whichever are already present; every one
+                      for remove)
   --lint <command>    the lint command to name in the block
   --no-hooks          skip registering hooks in .claude/settings.json
   --help, -h          this text
@@ -61,20 +67,59 @@ const blockFor = (args: SteerArgs): string => {
 
 const runInit = (args: SteerArgs): number => {
   const root = resolve(args.root);
-  const block = blockFor(args);
   const targets = resolveTargets(root, args.targets);
-  for (const target of targets) {
-    const result = writeManagedBlock(root, target.file, block);
-    console.log(`  ${result.outcome.padEnd(9)} ${result.path}`);
+  let result: InitResult;
+  try {
+    result = initRepo(root, targets, blockFor(args), args.hooks);
+  } catch (error) {
+    console.error(`legion-steer: ${getErrorMessage(error)}`);
+    return 1;
   }
-  if (args.hooks) {
-    const { added, removed } = registerHooks(root);
-    for (const entry of removed) console.log(`  unhook    ${entry}`);
-    for (const entry of added) console.log(`  hook      ${entry}`);
+  for (const file of result.files) {
+    console.log(`  ${file.outcome.padEnd(9)} ${file.path}`);
+  }
+  for (const entry of result.hooks.removed) console.log(`  unhook    ${entry}`);
+  for (const entry of result.hooks.added) console.log(`  hook      ${entry}`);
+  if (!result.recorded) {
+    console.error(
+      `legion-steer: could not record what init created in ${recordPath(root)}, so remove will empty those files instead of deleting them`,
+    );
   }
   console.log(
     `\nSteered ${targets.length} file(s) from the ${args.preset} preset.`,
   );
+  return 0;
+};
+
+const removalTargets = (args: SteerArgs): SteerTarget[] => {
+  if (args.targets.length === 0) return TARGETS;
+  return resolveTargets(resolve(args.root), args.targets);
+};
+
+const runRemove = (args: SteerArgs): number => {
+  const root = resolve(args.root);
+  const result = removeRepo(root, removalTargets(args), args.hooks);
+  const touched = result.files.filter((file) => file.outcome !== 'absent');
+  for (const file of touched) {
+    console.log(`  ${file.outcome.padEnd(9)} ${file.path}`);
+  }
+  for (const entry of result.unhooked) console.log(`  unhook    ${entry}`);
+  for (const file of result.skipped) {
+    console.error(
+      `  skipped   ${file} (resolves outside the repo through a symlink; left untouched)`,
+    );
+  }
+  if (result.settingsDeleted) console.log(`  deleted   ${SETTINGS_FILE}`);
+  if (touched.length + result.unhooked.length === 0) {
+    console.log('legion-steer: nothing to remove');
+    return 0;
+  }
+  if (!result.hadRecord) {
+    console.log(
+      '\nNo record of what init created here, so no file or directory was deleted; any left empty are yours to delete.',
+    );
+  }
+  console.log('\nRemoved everything legion-steer init added.');
   return 0;
 };
 
@@ -123,6 +168,7 @@ const main = async (): Promise<number> => {
   }
   if (args.command === 'check') return runCheck(args);
   if (args.command === 'hook') return runHook(args);
+  if (args.command === 'remove') return runRemove(args);
   return runInit(args);
 };
 

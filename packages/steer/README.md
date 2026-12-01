@@ -6,19 +6,26 @@ oversized component exists and the fix is a refactor nobody asked for.
 writes.
 
 ```sh
+npm install -D legion-steer      # first: the hook runs this local copy
 npx legion-steer init            # write or refresh the block
 npx legion-steer check           # exit 1 on drift, for CI
+npx legion-steer remove          # take out everything init added
 ```
+
+[SECURITY.md](../../SECURITY.md#legion-steer) lists every file `init` writes
+and every command the hook runs.
 
 ## The block is generated, never hand-written
 
-It comes from the repo's **resolved lint config** — the rules that are on,
-each at its level, what a bypass looks like, which rules are locked, and the
-lint command.
+It comes from the **Legion preset** you name with `--preset` (default
+`recommended`), resolved the same way the lint config built from it is —
+the rules that are on, each at its level, what a bypass looks like, which
+rules are locked, and the lint command. Use the same preset in your lint
+config and the two cannot disagree.
 
-That is the whole point. A rule the config does not enforce cannot appear in
-the block, so what the agents are told cannot drift from what the linter
-does. The same argument LEGION-STANDARDS §8.1 makes about documented rules
+That is the whole point. A rule the preset does not enforce cannot appear in
+the block, so what the agents are told cannot drift from what a linter
+running that preset does. The same argument LEGION-STANDARDS §8.1 makes about documented rules
 applies to agent instructions, which until now were hand-maintained prose in
 every repo.
 
@@ -49,9 +56,27 @@ With none present it writes `AGENTS.md`.
 <!-- legion-steer:end -->
 ```
 
-Content outside them is never touched. A file that already exists gets the
-block appended; a file that already has the markers gets only that region
-replaced; a file already current is left alone entirely.
+Content outside them is never touched. A file that already exists gets a
+newline and the block appended; a file that already has the markers gets
+only that region replaced; a file already current is left alone entirely. A
+missing file is created, along with its directory.
+
+## `remove`
+
+```sh
+npx legion-steer remove
+```
+
+Takes the block out of all four files and every `legion-steer` hook entry
+out of `.claude/settings.json`, and nothing else. `init` records what it
+created (files, directories, `hooks` keys) in your user state directory,
+outside the repo, and `remove` deletes only those, once empty. So `init`
+then `remove` leaves the repo byte-identical, including files that had your
+own content, a `{}` settings file and empty directories you made
+(`src/remove.test.ts`). A symlinked `AGENTS.md` keeps its link. Without
+that record (init ran elsewhere), `remove` deletes nothing and may leave
+empty files behind. [SECURITY.md](../../SECURITY.md#how-to-remove-it) has
+the details.
 
 ## Relationship to LEGION-STANDARDS
 
@@ -66,8 +91,12 @@ Lint tells you after the file exists. `legion-steer hook` runs the same rules
 on the content Claude Code is _about to write_, and blocks the write when it
 would introduce an error.
 
-`init` registers it in `.claude/settings.json`, merging with whatever is
-already there and replacing the narrower matchers an older `init` wrote:
+`init` registers it in `.claude/settings.json` as
+`"$CLAUDE_PROJECT_DIR"/node_modules/.bin/legion-steer hook`, the copy
+installed in the project, never `npx`, so a tool call can never fetch the
+package from the registry. It adds its two entries as text, leaving the rest
+of the file and its formatting untouched, and replaces the `npx` command and
+narrower matchers an older `init` wrote:
 
 | event         | matcher                                      | behaviour                                                                                                                                                                                                                                                                               |
 | ------------- | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -124,8 +153,9 @@ Each row has a test in `src/coverage.test.ts`.
 | oxlint missing                                     | not covered    | announced                                                                                                                                |
 | broken lint config, or a plugin that will not load | not covered    | announced; before this, it passed as clean                                                                                               |
 | a path the lint config ignores                     | not covered    | announced; before this, it passed as clean                                                                                               |
+| a file outside the project, or inside node_modules | not covered    | announced; no config or oxlint from there is run (`src/boundary.test.ts`)                                                                |
 | a new directory                                    | covered        | created for the scratch copy, then removed                                                                                               |
-| a fresh git worktree with no install               | not covered    | announced as oxlint missing                                                                                                              |
+| a fresh git worktree with no install               | not covered    | the hook command is not there yet, so it fails and Claude Code shows the error                                                           |
 | a monorepo subpackage                              | covered        | nearest config wins, including when the session starts inside the subpackage                                                             |
 | scoped bypass of a locked rule, or with no reason  | covered        | `legion/scoped-disables` blocks it                                                                                                       |
 | scoped, explained bypass of an unlocked rule       | allowed        | the config permits it; the hook announces it                                                                                             |
@@ -150,8 +180,9 @@ Each row has a test in `src/coverage.test.ts`.
 - **Commits rewritten out from under the hook.** If a command moves HEAD
   and the commit it started from no longer exists (an amend followed by
   `git gc --prune=now`), files it committed are not listed (announced).
-- **Anything when oxlint cannot run**: not installed, including a fresh
-  worktree before `install`; no config; a config it cannot load; a path the
+- **Anything before `install`.** In a fresh clone or worktree the hook
+  command itself is missing; Claude Code shows the failure.
+- **Anything when oxlint cannot run**: not installed; no config; a config it cannot load; a path the
   config ignores. Each is announced.
 - **A bypass the config allows.** A scoped, explained
   `eslint-disable-next-line` of a rule that is not locked lands, announced.

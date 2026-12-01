@@ -1,9 +1,15 @@
 import { statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { run } from 'legion-audit';
+import type { ExecResult } from 'legion-audit';
 import { firstLine } from './text.js';
 
 export const MTIME_SLACK_MS = 1000;
+
+export const GIT_SAFETY = ['-c', 'core.fsmonitor=false'];
+
+const git = (args: string[], cwd: string): ExecResult =>
+  run('git', [...GIT_SAFETY, ...args], cwd);
 
 export type Changes =
   | {
@@ -49,13 +55,13 @@ const writtenSince = (file: string, since: number): boolean => {
 };
 
 export const headOf = (cwd: string): string | null => {
-  const head = run('git', ['rev-parse', '--verify', '-q', 'HEAD'], cwd);
+  const head = git(['rev-parse', '--verify', '-q', 'HEAD'], cwd);
   if (head.code !== 0) return null;
   return head.stdout.trim();
 };
 
 const resolvable = (top: string, sha: string): boolean =>
-  run('git', ['cat-file', '-e', `${sha}^{commit}`], top).code === 0;
+  git(['cat-file', '-e', `${sha}^{commit}`], top).code === 0;
 
 const lostStart = (startHead: string): History => ({
   paths: [],
@@ -69,12 +75,12 @@ export const sinceStart = (top: string, startHead: string): History => {
   const current = headOf(top);
   if (startHead.length === 0) {
     if (current === null) return { paths: [], base: null, notices: [] };
-    const tracked = run('git', ['ls-files', '-z'], top);
+    const tracked = git(['ls-files', '-z'], top);
     return { paths: nulSeparated(tracked.stdout), base: null, notices: [] };
   }
   if (current === startHead) return { paths: [], base: startHead, notices: [] };
   if (!resolvable(top, startHead)) return lostStart(startHead);
-  const diff = run('git', ['diff', '--name-only', '-z', startHead], top);
+  const diff = git(['diff', '--name-only', '-z', startHead], top);
   return { paths: nulSeparated(diff.stdout), base: startHead, notices: [] };
 };
 
@@ -83,7 +89,7 @@ export const changedSince = (
   since: number,
   startHead: string,
 ): Changes => {
-  const top = run('git', ['rev-parse', '--show-toplevel'], cwd);
+  const top = git(['rev-parse', '--show-toplevel'], cwd);
   if (top.code !== 0) {
     return {
       ok: false,
@@ -92,8 +98,7 @@ export const changedSince = (
     };
   }
   const root = top.stdout.trim();
-  const status = run(
-    'git',
+  const status = git(
     ['status', '--porcelain=v1', '-z', '--untracked-files=all'],
     root,
   );
@@ -124,7 +129,7 @@ export const committedContent = (
 ): string | null => {
   if (base === null) return null;
   const path = relative(top, file).split(sep).join('/');
-  const shown = run('git', ['show', `${base}:${path}`], top);
+  const shown = git(['show', `${base}:${path}`], top);
   if (shown.code !== 0) return null;
   return shown.stdout;
 };

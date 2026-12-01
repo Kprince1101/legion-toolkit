@@ -1,7 +1,7 @@
 {
   "name": "legion-audit",
   "version": "0.5.0",
-  "description": "Read-only repo scorecard against LEGION-STANDARDS: gates (typecheck, lint, tests, format), per-rule counts, lint bypasses, file-wide disables, PR hygiene, test coverage by file, lockfile sanity. Markdown and JSON output with baseline diffing for CI.",
+  "description": "Repo scorecard against LEGION-STANDARDS that changes no source: runs your own gates (typecheck, lint, tests, format, dependency audit), per-rule counts, lint bypasses, file-wide disables, PR hygiene, test coverage by file, lockfile sanity. Markdown and JSON output with baseline diffing for CI.",
   "license": "MIT",
   "author": "Veracium LLC",
   "homepage": "https://github.com/Kprince1101/legion-toolkit/tree/main/packages/audit#readme",

@@ -7,10 +7,24 @@ agent's context before it writes, and into a Claude Code hook that blocks the
 write.
 
 ```sh
+npm install -D legion-steer   # or yarn add -D / pnpm add -D
 npx legion-steer init
 ```
 
-That one command does two things:
+Install it first: the hook runs the copy in your `node_modules`, and `npx`
+on a package you have not installed fetches the newest one from npm.
+
+## What this installs and runs
+
+- No install scripts and no third-party runtime dependencies, in any package; CI fails if either changes.
+- Nothing is sent off the machine, except by two tools `legion-audit` runs for you: your package manager's `audit` and, on Expo projects, `expo-doctor` (`--no-deps-audit`, `--no-expo-doctor`).
+- Every version is published from GitHub Actions with npm provenance.
+- `legion-steer init` writes a marked block into your agent instruction files and two hook entries into `.claude/settings.json`; the hook runs your local `oxlint` on a scratch copy and read-only `git`. `legion-steer remove` undoes it byte for byte (edge cases in SECURITY.md).
+- [SECURITY.md](SECURITY.md) lists every file written and every command run.
+
+## What `legion-steer init` does
+
+Two things:
 
 - **Writes the rules into your agent instruction files**: `AGENTS.md`,
   `.cursor/rules/legion.mdc`, `.github/copilot-instructions.md` and
@@ -19,9 +33,10 @@ That one command does two things:
   never hand-written, so what the agents are told matches what the linter
   enforces, as long as your lint config uses the same preset.
 - **Registers a Claude Code hook** in `.claude/settings.json`. Before Claude
-  writes a TypeScript file, the hook lints the content it is about to write
-  and blocks the write if the file would contain a lint error. Claude gets the reason
-  and writes it again.
+  writes or edits a TypeScript or JavaScript file, the hook lints the content
+  it is about to write and blocks the write if it would add a lint error.
+  Claude gets the reason and writes it again. After a `Bash` command it lints
+  the files the command changed and reports.
 
 <!-- DEMO GIF PLACEHOLDER: Legion is recording this. Replace this comment and the quote below with the GIF of a blocked write and the rewrite. -->
 
@@ -41,25 +56,23 @@ Move the logic into a use<Component> hook or lib/, then write the file again.
 
 ### What the hook does not block
 
-- **Edits.** The check that blocks runs on `Write` only. `Edit` is linted
-  after it lands and Claude is told about the error, but the edit itself is
-  not stopped.
-- **Writes that do not go through Claude Code's `Write` or `Edit` tools**:
-  shell commands such as `sed -i` or `cat > file`, scripts, and any other
-  file tool.
+- **Bash writes, before they land.** `sed -i`, `cat > file` and scripts are
+  linted after the command runs and Claude is told, but not stopped.
+- **Notebooks**, and edits the hook cannot replay (those are linted right
+  after they land). Each is announced.
 - **Other agents.** Cursor, Copilot and Junie get the rules in their
   instruction files. Nothing blocks their writes.
-- **Files that are not TypeScript.** Only `.ts`, `.tsx`, `.mts` and `.cts`
-  are checked. JavaScript and JSX pass straight through.
-- **Warnings.** Only lint errors block.
+- **Warnings**, and errors already in the file. Only lint errors the write
+  adds block.
 - **Repos without the lint set up.** The hook runs your local `oxlint` with
   your config. If `oxlint` is not installed, or the check cannot run, the
-  write is allowed. It only blocks rules your config turns on, so set up the
-  lint below.
+  write is allowed and Claude Code shows why. It only blocks rules your
+  config turns on, so set up the lint below.
 
 Run lint in CI to catch what the hook lets through, and
 `npx legion-steer check` to fail when the steering block falls out of date.
-The [legion-steer README](packages/steer) has the options.
+`npx legion-steer remove` takes all of it out again. The
+[legion-steer README](packages/steer) has the options.
 
 ## The rules behind it
 
