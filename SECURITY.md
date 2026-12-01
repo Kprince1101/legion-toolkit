@@ -124,7 +124,9 @@ markers is changed.
 In `.claude/settings.json` it adds two entries and changes nothing else:
 the rest of the file, including your own hooks and its formatting, stays
 byte for byte as it was. It does not touch `.claude/settings.local.json`,
-`~/.claude/settings.json` or any other file.
+`~/.claude/settings.json` or any other file, unless the repo's `.claude/`
+or `.claude/settings.json` is itself a symlink, in which case the edit
+lands where the link points, as any write to that path would.
 
 ```json
 "hooks": {
@@ -261,6 +263,26 @@ session's working directory as the project. Inside the project, each run:
 
 Nothing else is executed, and nothing is sent anywhere. With
 `init --no-hooks` none of this is registered.
+
+What that means in practice: **with the hook on, permission to edit files
+is permission to run code.** oxlint executes whatever lint config and
+`jsPlugins` the project has at the moment it runs. If the agent writes or
+edits `.oxlintrc.json`, `oxlint.config.*` or a plugin file, the change
+takes effect the next time the hook lints: right after that write lands
+(the after-call check lints with the new config), and before you approve
+any later write. With edits auto-accepted, or an agent following injected
+instructions, that is code execution without a `Bash` approval. The hook
+announces every lint config change, but it does not stop one. If that
+matters, review lint config and plugin edits yourself, or use
+`init --no-hooks`.
+
+The hook is a lint guard, not a security control: whenever it cannot
+check (oxlint missing, a broken config, its own crash), it lets the write
+through and says so. On Windows, current Node versions refuse to spawn
+`.cmd` shims with `shell: false`, so there the hook and `legion-audit`
+cannot run anything that is one (everything in `node_modules/.bin`, and
+npm, pnpm and yarn): the hook lets every write through with a notice that
+oxlint produced no report, and those audit gates fail.
 
 ### How to remove it
 
