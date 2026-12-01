@@ -86,9 +86,12 @@ file and its parent directories:
 | `.claude/settings.json`           | always, unless `--no-hooks`                       |
 
 `--targets agents,junie,cursor,copilot` picks the instruction files
-explicitly instead. If one of them is a symlink (`AGENTS.md` linked to
-`CLAUDE.md`, say), the block is written into the file it points to, which
-can be outside the repo.
+explicitly instead. If one of them is a symlink inside the repo
+(`AGENTS.md` linked to `CLAUDE.md`, say), the block is written into the
+file it points to. If any file `init` would write, `.claude/settings.json`
+included, resolves outside the repo through a symlink (an `AGENTS.md`
+linked to `~/.zshrc`, a `.claude` linked to `~/.claude`), `init` refuses
+and writes nothing at all.
 
 Outside the repo, `init` writes one more file when it created anything:
 a list of the files, directories and `.claude/settings.json` keys it
@@ -124,9 +127,9 @@ markers is changed.
 In `.claude/settings.json` it adds two entries and changes nothing else:
 the rest of the file, including your own hooks and its formatting, stays
 byte for byte as it was. It does not touch `.claude/settings.local.json`,
-`~/.claude/settings.json` or any other file, unless the repo's `.claude/`
-or `.claude/settings.json` is itself a symlink, in which case the edit
-lands where the link points, as any write to that path would.
+`~/.claude/settings.json` or any other file; if the repo's `.claude/` or
+`.claude/settings.json` is a symlink that leaves the repo, `init` refuses
+(above).
 
 ```json
 "hooks": {
@@ -342,9 +345,11 @@ that line.
 ## Provenance
 
 Every published version is built and published by this repo's release
-workflow on GitHub Actions with npm provenance, and `scripts/publish.ts`
-refuses to run anywhere else. `npm view <package>` shows the attestation,
-and a package without one did not come from here.
+workflow on GitHub Actions with npm provenance. `scripts/publish.ts`
+refuses to run unless `GITHUB_ACTIONS` is `true`, which only guards
+against an accidental local publish, since anyone can set that variable;
+the provenance attestation is the real check. `npm view <package>` shows
+it, and a package without one did not come from here.
 
 What that workflow trusts, so you can weigh it: its actions
 (`actions/checkout`, `actions/setup-node`, `pnpm/action-setup`,

@@ -13,6 +13,7 @@ import type { SteerArgs } from './cli-args.js';
 import { getErrorMessage } from './errors.js';
 import { hookResponse } from './respond.js';
 import { initRepo, removeRepo } from './lifecycle.js';
+import type { InitResult } from './lifecycle.js';
 import { SETTINGS_FILE } from './settings.js';
 import { checkManagedBlock } from './managed.js';
 import { recordPath } from './state.js';
@@ -67,7 +68,13 @@ const blockFor = (args: SteerArgs): string => {
 const runInit = (args: SteerArgs): number => {
   const root = resolve(args.root);
   const targets = resolveTargets(root, args.targets);
-  const result = initRepo(root, targets, blockFor(args), args.hooks);
+  let result: InitResult;
+  try {
+    result = initRepo(root, targets, blockFor(args), args.hooks);
+  } catch (error) {
+    console.error(`legion-steer: ${getErrorMessage(error)}`);
+    return 1;
+  }
   for (const file of result.files) {
     console.log(`  ${file.outcome.padEnd(9)} ${file.path}`);
   }

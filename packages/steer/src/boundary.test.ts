@@ -121,7 +121,11 @@ describe('the hook outside the project', () => {
   it('never copies a proposed oxlint config before the write is approved', () => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), 'steer-config-')));
     try {
-      for (const name of ['oxlint.config.ts', 'oxlint.config.mjs']) {
+      for (const name of [
+        'oxlint.config.ts',
+        'oxlint.config.mjs',
+        'Oxlint.Config.ts',
+      ]) {
         const verdict = evaluate(dir, {
           hook_event_name: 'PreToolUse',
           tool_name: 'Write',

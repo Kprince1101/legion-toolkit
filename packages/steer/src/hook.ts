@@ -84,7 +84,7 @@ export const isLintConfig = (filePath: string): boolean =>
   LINT_CONFIGS.has(basename(filePath));
 
 const OXLINT_CONFIG_NAME =
-  /^(?:\.oxlintrc(?:\.jsonc?)?|oxlint\.config\.[cm]?[jt]s)$/;
+  /^(?:\.oxlintrc(?:\.jsonc?)?|oxlint\.config\.[cm]?[jt]s)$/i;
 
 export const isOxlintConfig = (filePath: string): boolean =>
   OXLINT_CONFIGS.includes(basename(filePath)) ||

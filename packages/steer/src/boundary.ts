@@ -1,4 +1,4 @@
-import { realpathSync, statSync } from 'node:fs';
+import { lstatSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import {
   basename,
   dirname,
@@ -20,6 +20,21 @@ export const realPath = (path: string): string => {
   }
 };
 
+const linkTarget = (path: string): string | null => {
+  try {
+    if (!lstatSync(path).isSymbolicLink()) return null;
+    return resolve(dirname(path), readlinkSync(path));
+  } catch {
+    return null;
+  }
+};
+
+export const writeDestination = (path: string, hops = 0): string => {
+  const target = linkTarget(path);
+  if (target === null || hops > 32) return realPath(path);
+  return writeDestination(target, hops + 1);
+};
+
 export const projectDir = (root: string): string => {
   const dir = process.env['CLAUDE_PROJECT_DIR'];
   if (dir !== undefined && dir.length > 0) return resolve(dir);
@@ -33,6 +48,9 @@ const within = (base: string, absolute: string): string | null => {
   }
   return path;
 };
+
+export const escapesRoot = (root: string, path: string): boolean =>
+  within(realPath(root), writeDestination(path)) === null;
 
 const isCloneRoot = (directory: string): boolean => {
   try {

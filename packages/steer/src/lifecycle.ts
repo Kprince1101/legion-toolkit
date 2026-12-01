@@ -18,6 +18,8 @@ import {
 } from './state.js';
 import type { Created } from './state.js';
 import type { SteerTarget } from './targets.js';
+import { join } from 'node:path';
+import { escapesRoot } from './boundary.js';
 
 export interface InitResult {
   files: WriteTarget[];
@@ -45,12 +47,27 @@ export const liveRecord = (root: string, created: Created): Created => {
   return { paths, keys: liveKeys(root, created), ids: created.ids };
 };
 
+export const refuseEscapes = (
+  root: string,
+  targets: SteerTarget[],
+  hooks: boolean,
+): void => {
+  const files = targets.map((target) => target.file);
+  if (hooks) files.push(SETTINGS_FILE);
+  const escaping = files.filter((file) => escapesRoot(root, join(root, file)));
+  if (escaping.length === 0) return;
+  throw new Error(
+    `${escaping.join(', ')} resolves outside the repo through a symlink, so init wrote nothing. Remove the link or leave that target out with --targets / --no-hooks.`,
+  );
+};
+
 export const initRepo = (
   root: string,
   targets: SteerTarget[],
   block: string,
   hooks: boolean,
 ): InitResult => {
+  refuseEscapes(root, targets, hooks);
   const previous = liveRecord(root, readCreated(root) ?? NOTHING_CREATED);
   const files = targets.map((target) =>
     writeManagedBlock(root, target.file, block),

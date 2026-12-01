@@ -248,6 +248,25 @@ describe('legion-steer remove after init', () => {
     }
   });
 
+  it('refuses to write through a symlink that leaves the repo, and writes nothing', () => {
+    const outside = mkdtempSync(join(tmpdir(), 'steer-outside-'));
+    roots.push(outside);
+    writeFileSync(join(outside, 'rc'), 'echo hi\n');
+    for (const [link, target] of [
+      ['AGENTS.md', join(outside, 'rc')],
+      ['AGENTS.md', join(outside, 'missing')],
+      ['.claude', outside],
+    ] as const) {
+      const root = repo({});
+      symlinkSync(target, join(root, link));
+      const before = snapshot(root);
+      expect(() => init(root, ['agents'])).toThrow('outside the repo');
+      expect(snapshot(root)).toEqual(before);
+    }
+    expect(readdirSync(outside)).toEqual(['rc']);
+    expect(readFileSync(join(outside, 'rc'), 'utf8')).toBe('echo hi\n');
+  });
+
   it('keeps a dangling AGENTS.md symlink that init wrote through', () => {
     const root = repo({});
     symlinkSync('CLAUDE.md', join(root, 'AGENTS.md'));
