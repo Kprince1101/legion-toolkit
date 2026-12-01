@@ -322,6 +322,19 @@ describe('legion-steer remove after init', () => {
     }
   });
 
+  it('never edits a file outside the repo on remove, even one holding its block', () => {
+    const parent = mkdtempSync(join(tmpdir(), 'steer-parent-'));
+    roots.push(parent);
+    const root = join(parent, 'repo');
+    mkdirSync(root);
+    const outside = `# Elsewhere\n\n${block}\n`;
+    writeFileSync(join(parent, 'elsewhere.md'), outside);
+    symlinkSync('../elsewhere.md', join(root, 'AGENTS.md'));
+    const result = removeRepo(root, TARGETS, true);
+    expect(result.skipped).toEqual(['AGENTS.md']);
+    expect(readFileSync(join(parent, 'elsewhere.md'), 'utf8')).toBe(outside);
+  });
+
   it('keeps a dangling AGENTS.md symlink that init wrote through', () => {
     const root = repo({});
     symlinkSync('CLAUDE.md', join(root, 'AGENTS.md'));

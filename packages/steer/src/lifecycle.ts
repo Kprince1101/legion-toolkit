@@ -32,6 +32,7 @@ export interface RemoveResult {
   unhooked: string[];
   settingsDeleted: boolean;
   hadRecord: boolean;
+  skipped: string[];
 }
 
 const liveKeys = (root: string, created: Created): string[] => {
@@ -47,6 +48,9 @@ export const liveRecord = (root: string, created: Created): Created => {
   return { paths, keys: liveKeys(root, created), ids: created.ids };
 };
 
+const escapes = (root: string, file: string): boolean =>
+  escapesRoot(root, join(root, file));
+
 export const refuseEscapes = (
   root: string,
   targets: SteerTarget[],
@@ -54,7 +58,7 @@ export const refuseEscapes = (
 ): void => {
   const files = targets.map((target) => target.file);
   if (hooks) files.push(SETTINGS_FILE);
-  const escaping = files.filter((file) => escapesRoot(root, join(root, file)));
+  const escaping = files.filter((file) => escapes(root, file));
   if (escaping.length === 0) return;
   throw new Error(
     `${escaping.join(', ')} resolves outside the repo through a symlink, so init wrote nothing. Remove the link or leave that target out with --targets / --no-hooks.`,
@@ -104,9 +108,15 @@ const handledPaths = (targets: SteerTarget[], hooks: boolean): Set<string> => {
 
 export const removeRepo = (
   root: string,
-  targets: SteerTarget[],
-  hooks: boolean,
+  allTargets: SteerTarget[],
+  allHooks: boolean,
 ): RemoveResult => {
+  const targets = allTargets.filter((target) => !escapes(root, target.file));
+  const hooks = allHooks && !escapes(root, SETTINGS_FILE);
+  const skipped = allTargets
+    .filter((target) => escapes(root, target.file))
+    .map((target) => target.file);
+  if (allHooks && !hooks) skipped.push(SETTINGS_FILE);
   const record = readCreated(root);
   const created = record ?? NOTHING_CREATED;
   const isOurs: IsOurs = (relative) => stillOurs(root, created, relative);
@@ -126,5 +136,11 @@ export const removeRepo = (
       withoutHandled(record, handledPaths(targets, hooks), hooks),
     );
   }
-  return { files, unhooked, settingsDeleted, hadRecord: record !== null };
+  return {
+    files,
+    unhooked,
+    settingsDeleted,
+    hadRecord: record !== null,
+    skipped,
+  };
 };

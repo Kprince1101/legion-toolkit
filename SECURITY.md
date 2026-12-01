@@ -59,7 +59,9 @@ and adds the `prettier` key and missing `lint` and `audit` scripts to
 `package.json`. Both of those are read as strict JSON (a file with comments
 is refused and left alone) and rewritten as 2-space JSON, so their
 formatting is not kept. It never runs anything
-and installs nothing: it prints the install command for you to run.
+and installs nothing: it prints the install command for you to run. It
+writes through symlinks: if one of those files is a link, the fixed
+config content lands where the link points, inside the repo or not.
 
 ## eslint-plugin-legion and legion-rules
 
@@ -182,7 +184,8 @@ usually committed, it runs for everyone who opens the repo in Claude Code,
 not only you.
 
 Only files inside the project are checked: `$CLAUDE_PROJECT_DIR`, which
-Claude Code sets, not under any `node_modules`, and not inside another
+Claude Code sets, not under any `node_modules` (matched in any letter
+case, for case-insensitive filesystems), and not inside another
 repository cloned into the project (a directory below the project root
 with its own `.git` directory; git worktrees and submodules, whose `.git`
 is a file, count as the project). Paths are compared after resolving
@@ -275,9 +278,11 @@ takes effect the next time the hook lints: right after that write lands
 (the after-call check lints with the new config), and before you approve
 any later write. With edits auto-accepted, or an agent following injected
 instructions, that is code execution without a `Bash` approval. The hook
-announces every lint config change, but it does not stop one. If that
-matters, review lint config and plugin edits yourself, or use
-`init --no-hooks`.
+announces every lint config change, but it does not stop one. The same
+goes for git: the after-`Bash` `git status` and `git diff` run any filter
+the repo's `.git/config` and `.gitattributes` set up, so an agent edit to
+those is a second route to running code. If that matters, review lint
+config, plugin and git config edits yourself, or use `init --no-hooks`.
 
 The hook is a lint guard, not a security control: whenever it cannot
 check (oxlint missing, a broken config, its own crash), it lets the write
@@ -294,7 +299,9 @@ npx legion-steer remove
 ```
 
 That takes out the marker block from all four instruction files and every
-hook entry whose command is `legion-steer`'s, and nothing else. It deletes
+hook entry whose command is `legion-steer`'s, and nothing else. A file that
+resolves outside the repo through a symlink is skipped and named, never
+edited. It deletes
 a file, directory or `hooks` key only if the record above says `init`
 created it and it is now empty, so after `init` then `remove` the repo is
 byte-identical to before. `src/remove.test.ts` proves it for files that

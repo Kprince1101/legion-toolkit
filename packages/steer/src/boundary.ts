@@ -74,7 +74,8 @@ export const untrustedPlace = (
   const base = realPath(projectDir(root));
   const inside = within(base, realPath(absolute));
   if (inside === null) return 'outside the project';
-  if (inside.split(sep).includes('node_modules')) return 'inside node_modules';
+  const segments = inside.split(sep).map((segment) => segment.toLowerCase());
+  if (segments.includes('node_modules')) return 'inside node_modules';
   if (nestedClone(base, inside)) return 'inside another git repository';
   return null;
 };

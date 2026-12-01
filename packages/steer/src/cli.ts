@@ -104,6 +104,11 @@ const runRemove = (args: SteerArgs): number => {
     console.log(`  ${file.outcome.padEnd(9)} ${file.path}`);
   }
   for (const entry of result.unhooked) console.log(`  unhook    ${entry}`);
+  for (const file of result.skipped) {
+    console.error(
+      `  skipped   ${file} (resolves outside the repo through a symlink; left untouched)`,
+    );
+  }
   if (result.settingsDeleted) console.log(`  deleted   ${SETTINGS_FILE}`);
   if (touched.length + result.unhooked.length === 0) {
     console.log('legion-steer: nothing to remove');

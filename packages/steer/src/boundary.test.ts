@@ -32,9 +32,12 @@ describe('untrustedPlace', () => {
     );
   });
 
-  it('flags a file inside node_modules', () => {
+  it('flags a file inside node_modules, in any case', () => {
     expect(
       untrustedPlace(ROOT, join(ROOT, 'node_modules', 'pkg', 'index.ts')),
+    ).toBe('inside node_modules');
+    expect(
+      untrustedPlace(ROOT, join(ROOT, 'NODE_MODULES', 'pkg', 'index.ts')),
     ).toBe('inside node_modules');
   });
 
