@@ -267,6 +267,61 @@ describe('legion-steer remove after init', () => {
     expect(readFileSync(join(outside, 'rc'), 'utf8')).toBe('echo hi\n');
   });
 
+  it('resolves a relative link against its real parent, so a looped parent cannot climb out', () => {
+    const cases: Array<{
+      target: string;
+      hooks: boolean;
+      links: Array<[string, string]>;
+    }> = [
+      {
+        target: 'copilot',
+        hooks: false,
+        links: [
+          ['.github', '.'],
+          ['copilot-instructions.md', '../escaped.md'],
+        ],
+      },
+      {
+        target: 'agents',
+        hooks: true,
+        links: [
+          ['.claude', '.'],
+          ['settings.json', '../x'],
+        ],
+      },
+      {
+        target: 'cursor',
+        hooks: false,
+        links: [
+          ['.cursor', '.'],
+          ['rules', '.'],
+          ['legion.mdc', '../escaped.md'],
+        ],
+      },
+      {
+        target: 'junie',
+        hooks: false,
+        links: [
+          ['.junie', '.'],
+          ['guidelines.md', '../escaped.md'],
+        ],
+      },
+    ];
+    for (const { target, hooks, links } of cases) {
+      const parent = mkdtempSync(join(tmpdir(), 'steer-parent-'));
+      roots.push(parent);
+      const root = join(parent, 'repo');
+      mkdirSync(root);
+      for (const [link, to] of links) symlinkSync(to, join(root, link));
+      const before = snapshot(root);
+      expect(() => initRepo(root, byId([target]), block, hooks)).toThrow(
+        'outside the repo',
+      );
+      expect(readdirSync(parent)).toEqual(['repo']);
+      expect(snapshot(root)).toEqual(before);
+    }
+  });
+
   it('keeps a dangling AGENTS.md symlink that init wrote through', () => {
     const root = repo({});
     symlinkSync('CLAUDE.md', join(root, 'AGENTS.md'));

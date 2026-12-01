@@ -23,7 +23,7 @@ export const realPath = (path: string): string => {
 const linkTarget = (path: string): string | null => {
   try {
     if (!lstatSync(path).isSymbolicLink()) return null;
-    return resolve(dirname(path), readlinkSync(path));
+    return resolve(realPath(dirname(path)), readlinkSync(path));
   } catch {
     return null;
   }
