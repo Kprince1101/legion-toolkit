@@ -18,3 +18,9 @@ The hook command is now
 `npx legion-steer hook`, so a repo without the package installed can never
 have it fetched from the registry on a tool call. Re-run `legion-steer init`
 to switch; it replaces the old entry.
+
+Hook state moves to a per-user `legion-steer-<uid>` directory in the temp
+folder, created `0700` with `0600` files, and a directory there that is a
+symlink or someone else's is refused. A directory the hook creates for a
+scratch copy is now removed only if it is still empty, so a file another
+write put there at the same moment is never deleted with it.

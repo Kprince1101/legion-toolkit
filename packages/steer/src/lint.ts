@@ -2,6 +2,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  rmdirSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -123,6 +124,14 @@ export const relabel = (
     file: rewritten(finding.file, scratchName, filePath),
   }));
 
+const removeIfEmpty = (directory: string): void => {
+  try {
+    rmdirSync(directory);
+  } catch {
+    return;
+  }
+};
+
 export const lintContent = (
   root: string,
   filePath: string,
@@ -154,9 +163,7 @@ export const lintContent = (
     return notLinted(`could not lint the pending write: ${String(error)}`);
   } finally {
     if (scratch !== null) rmSync(scratch, { recursive: true, force: true });
-    for (const segment of [...created].reverse()) {
-      rmSync(segment, { recursive: true, force: true });
-    }
+    for (const segment of [...created].reverse()) removeIfEmpty(segment);
   }
 };
 

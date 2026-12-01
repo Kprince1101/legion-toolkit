@@ -16,13 +16,15 @@ and every command the hook runs.
 
 ## The block is generated, never hand-written
 
-It comes from the repo's **resolved lint config** — the rules that are on,
-each at its level, what a bypass looks like, which rules are locked, and the
-lint command.
+It comes from the **Legion preset** you name with `--preset` (default
+`recommended`), resolved the same way the lint config built from it is —
+the rules that are on, each at its level, what a bypass looks like, which
+rules are locked, and the lint command. Use the same preset in your lint
+config and the two cannot disagree.
 
-That is the whole point. A rule the config does not enforce cannot appear in
-the block, so what the agents are told cannot drift from what the linter
-does. The same argument LEGION-STANDARDS §8.1 makes about documented rules
+That is the whole point. A rule the preset does not enforce cannot appear in
+the block, so what the agents are told cannot drift from what a linter
+running that preset does. The same argument LEGION-STANDARDS §8.1 makes about documented rules
 applies to agent instructions, which until now were hand-maintained prose in
 every repo.
 

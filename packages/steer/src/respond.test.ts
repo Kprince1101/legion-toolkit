@@ -1,7 +1,9 @@
 import { allow } from './hook.js';
 import { failureResponse, hookResponse, respond } from './respond.js';
 import { parsePorcelain } from './changes.js';
-import { markerKey, takeMarker, writeMarker } from './markers.js';
+import { statSync } from 'node:fs';
+import { join } from 'node:path';
+import { markerKey, STATE_DIR, takeMarker, writeMarker } from './markers.js';
 
 const blocked = {
   action: 'block' as const,
@@ -96,6 +98,18 @@ describe('markers', () => {
     ).toBe(true);
     expect(takeMarker(source)?.status).toBe('checked');
     expect(takeMarker(source)).toBeNull();
+  });
+
+  it('keeps hook state private to the user who runs it', () => {
+    const source = { tool_use_id: `toolu_private_${process.pid}` };
+    writeMarker(source, { status: 'deferred', at: 1, original: 'secret' });
+    const path = join(STATE_DIR, `${markerKey(source)}.json`);
+    if (process.platform !== 'win32') {
+      expect(STATE_DIR).toContain(`legion-steer-${process.getuid?.()}`);
+      expect(statSync(STATE_DIR).mode & 0o777).toBe(0o700);
+      expect(statSync(path).mode & 0o777).toBe(0o600);
+    }
+    expect(takeMarker(source)?.original).toBe('secret');
   });
 
   it('keys on the tool input when there is no tool_use_id', () => {

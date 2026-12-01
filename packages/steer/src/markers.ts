@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import {
+  chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   rmSync,
@@ -25,7 +27,25 @@ export interface MarkerKeySource {
   tool_input?: unknown;
 }
 
-export const STATE_DIR = join(tmpdir(), 'legion-steer');
+const userSuffix = (): string => {
+  const uid = process.getuid?.();
+  if (uid === undefined) return '';
+  return `-${uid}`;
+};
+
+export const STATE_DIR = join(tmpdir(), `legion-steer${userSuffix()}`);
+
+const PRIVATE = 0o700;
+
+export const ownStateDir = (): boolean => {
+  mkdirSync(STATE_DIR, { recursive: true, mode: PRIVATE });
+  const stat = lstatSync(STATE_DIR);
+  if (!stat.isDirectory()) return false;
+  const uid = process.getuid?.();
+  if (uid !== undefined && stat.uid !== uid) return false;
+  if ((stat.mode & 0o077) !== 0) chmodSync(STATE_DIR, PRIVATE);
+  return true;
+};
 
 export const markerKey = (source: MarkerKeySource): string => {
   if (source.tool_use_id !== undefined && source.tool_use_id.length > 0) {
@@ -50,9 +70,19 @@ export const writeMarker = (
   marker: Marker,
 ): boolean => {
   try {
-    mkdirSync(STATE_DIR, { recursive: true });
-    writeFileSync(markerPath(source), JSON.stringify(marker));
+    if (!ownStateDir()) return false;
+    writeFileSync(markerPath(source), JSON.stringify(marker), {
+      mode: 0o600,
+    });
     return true;
+  } catch {
+    return false;
+  }
+};
+
+const safeToRead = (path: string): boolean => {
+  try {
+    return ownStateDir() && existsSync(path) && lstatSync(path).isFile();
   } catch {
     return false;
   }
@@ -60,7 +90,7 @@ export const writeMarker = (
 
 export const takeMarker = (source: MarkerKeySource): Marker | null => {
   const path = markerPath(source);
-  if (!existsSync(path)) return null;
+  if (!safeToRead(path)) return null;
   try {
     return JSON.parse(readFileSync(path, 'utf8')) as Marker;
   } catch {

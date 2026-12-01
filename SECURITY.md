@@ -37,13 +37,16 @@ files, and the hook spawns only `oxlint` and `git` (below).
 
 Read-only against your source. It spawns your repo's own tools, with your
 repo as the working directory and `shell: false`: `tsc --noEmit`,
-`oxlint`/`eslint --format json .`, `eslint --print-config`, your `test`
-script through your package manager, `prettier --check .`, `git log` and
-`git remote get-url origin`, the dependency audit above, and `expo-doctor`
-on Expo projects. `tsc`, the linters, `prettier` and `expo-doctor` are the
-copies in your `node_modules/.bin`; `git` and the package manager come from
-your `PATH`. It writes only the report files you name with `--md` and
-`--json`, and `legion-audit suppress` writes `.legion-suppressions.json`.
+`oxlint`/`eslint --format json .`, `eslint --print-config`, your `test:ci`
+(or `test`) script through your package manager, `prettier --check .`,
+`git log` and `git remote get-url origin`, the dependency audit above, and
+`expo-doctor` on Expo projects. `tsc`, the linters, `prettier` and
+`expo-doctor` are the copies in your `node_modules/.bin`; `git` and the
+package manager come from your `PATH`. Running your test script and your
+lint config means running the repo's own code, so audit only repos you
+would run the tests of. It writes only the report files you name with
+`--md` and `--json`, and `legion-audit suppress` writes
+`.legion-suppressions.json`.
 
 ## legion-init
 
@@ -129,9 +132,13 @@ byte for byte as it was. It does not touch `.claude/settings.local.json`,
 The command is the copy of `legion-steer` installed in your project, by
 path. It is deliberately not `npx`: with the package missing, `npx` would
 look it up on the registry (and without `--no`, download and run it). If
-the file is missing, the hook fails and Claude Code shows the error. Versions
-before 0.6 registered `npx legion-steer hook`; `init` and `remove` both take
-that entry out.
+the file is missing, the hook fails and Claude Code shows the error.
+
+Versions before 0.6 registered `npx legion-steer hook`. In a checkout
+without `node_modules`, that `npx` could download the newest `legion-steer`
+from npm and run it on every tool call. If you are on 0.5 or earlier,
+upgrade and run `legion-steer init` again (or `remove`): both take that
+entry out.
 
 ### What the hook runs
 
@@ -144,27 +151,42 @@ call as JSON on stdin. Each run:
   `oxlint.config.mts`) walking up from that file's directory, which can be
   above the repo root if the repo has none.
 - **Runs `oxlint --format json <file>`**, where `oxlint` is the first
-  `node_modules/.bin/oxlint` found walking up at most eight directories from
-  that config's directory (then from the project root), with `shell: false` and the config's
-  directory as the working directory. Before a write, `<file>` is a scratch
-  copy of what is about to be written, in a temporary directory
-  (`.legion-steer-XXXXXX/`) created beside the target and deleted, along
-  with any directory created to hold it, as soon as oxlint returns. After a
-  write, `<file>` is the file itself. oxlint loads your config, including
-  its `jsPlugins`.
+  `node_modules/.bin/oxlint` found walking up at most eight directories
+  from that config's directory (then from the project root), with
+  `shell: false` and the config's directory as the working directory. Both
+  walks can leave the repo, so a config or `oxlint` in a parent directory
+  such as your home directory is used if the repo has none. Before a write,
+  `<file>` is a scratch copy of what is about to be written, in a temporary
+  directory (`.legion-steer-XXXXXX/`) created beside the target and deleted
+  as soon as oxlint returns; for a file in a directory that does not exist
+  yet, that directory is created first and removed again if it is still
+  empty. After a write, `<file>` is the file itself. oxlint loads your
+  config, including its `jsPlugins`, which is your code running.
 - **Runs `git`, read-only, for `Bash` calls**, to list what the command
-  changed: `git rev-parse --verify -q HEAD` before; after,
-  `git rev-parse --show-toplevel`, `git status --porcelain=v1 -z
---untracked-files=all`, `git rev-parse --verify -q HEAD`, `git cat-file -e
-<sha>^{commit}`, `git diff --name-only -z <sha>` or `git ls-files -z`, and
-  `git show <sha>:<path>` for the prior content of each changed file. Then
-  oxlint on each changed `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`,
+  changed. Before the command:
+  - `git rev-parse --verify -q HEAD`
+
+  After it:
+  - `git rev-parse --show-toplevel`
+  - `git status --porcelain=v1 -z --untracked-files=all`
+  - `git rev-parse --verify -q HEAD`
+  - `git cat-file -e <sha>^{commit}`
+  - `git diff --name-only -z <sha>`, or `git ls-files -z` in a repo that had
+    no commit yet
+  - `git show <sha>:<path>`, for the prior content of each changed file
+
+  Then oxlint on each changed `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`,
   `.mjs` or `.cjs` file.
+
 - **Writes** one small JSON file per tool call to
-  `$TMPDIR/legion-steer/<tool_use_id>.json`, so the after-call run knows
-  what the before-call run saw: a status, a timestamp, the `HEAD` sha for
-  `Bash`, and, for an edit it could not check in advance, the file's
-  content before the edit. The after-call run deletes it.
+  `<tmpdir>/legion-steer-<uid>/<tool_use_id>.json` (`<tmpdir>` is
+  `$TMPDIR`, or `/tmp`), so the after-call run knows what the before-call
+  run saw: a status, a timestamp, the `HEAD` sha for `Bash`, and, for an
+  edit it could not check in advance, the file's content before the edit.
+  The directory is created mode `0700` and each file `0600`; a directory
+  there that is a symlink or belongs to another user is refused, and the
+  write goes unchecked (announced) instead. The after-call run deletes the
+  file.
 - **Answers** with an exit code, stderr text and JSON on stdout. Exit 2
   blocks the write. It never changes the file being written and writes
   nothing else in your repo.
@@ -190,7 +212,7 @@ is deleted, and an empty `hooks` object or event list in
 Then, if you want nothing left:
 
 ```sh
-rm -rf "${TMPDIR:-/tmp}/legion-steer"   # hook state, normally already empty
+rm -rf "${TMPDIR:-/tmp}/legion-steer-$(id -u)"   # hook state, normally empty
 npm uninstall legion-steer              # or legion-toolkit; yarn remove / pnpm remove
 ```
 
@@ -214,5 +236,21 @@ that line.
 ## Provenance
 
 Every published version is built and published by this repo's release
-workflow on GitHub Actions with npm provenance. `npm view <package>` shows the
-attestation, and a package without one did not come from here.
+workflow on GitHub Actions with npm provenance, and `scripts/publish.ts`
+refuses to run anywhere else. `npm view <package>` shows the attestation,
+and a package without one did not come from here.
+
+What that workflow trusts, so you can weigh it: its actions
+(`actions/checkout`, `actions/setup-node`, `pnpm/action-setup`,
+`changesets/action`) are pinned to major-version tags, not commit SHAs; it
+installs `npm@latest`, unpinned, before publishing; and the job that publishes also installs the dev dependencies from the
+lockfile and runs the tests. The packages depend on each other with `^`
+ranges, so your lockfile is what pins the sibling versions you get.
+
+## Not published
+
+`experiments/` is a research kit and is never published. Its runner starts
+Claude Code with `permissionMode: 'bypassPermissions'` by default, so run it
+only in a sandbox. The monorepo root's `preinstall` script
+(`scripts/require-pnpm.ts`) only applies to contributors cloning this repo;
+the root is private and never published.
