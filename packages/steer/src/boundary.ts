@@ -1,4 +1,4 @@
-import { realpathSync } from 'node:fs';
+import { realpathSync, statSync } from 'node:fs';
 import {
   basename,
   dirname,
@@ -34,12 +34,29 @@ const within = (base: string, absolute: string): string | null => {
   return path;
 };
 
+const isCloneRoot = (directory: string): boolean => {
+  try {
+    return statSync(join(directory, '.git')).isDirectory();
+  } catch {
+    return false;
+  }
+};
+
+const nestedClone = (base: string, inside: string): boolean => {
+  const segments = inside.split(sep).filter((segment) => segment.length > 0);
+  return segments.some((_, index) =>
+    isCloneRoot(join(base, ...segments.slice(0, index + 1))),
+  );
+};
+
 export const untrustedPlace = (
   root: string,
   absolute: string,
 ): string | null => {
-  const inside = within(realPath(projectDir(root)), realPath(absolute));
+  const base = realPath(projectDir(root));
+  const inside = within(base, realPath(absolute));
   if (inside === null) return 'outside the project';
   if (inside.split(sep).includes('node_modules')) return 'inside node_modules';
+  if (nestedClone(base, inside)) return 'inside another git repository';
   return null;
 };

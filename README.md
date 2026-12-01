@@ -7,8 +7,12 @@ agent's context before it writes, and into a Claude Code hook that blocks the
 write.
 
 ```sh
+npm install -D legion-steer   # or yarn add -D / pnpm add -D
 npx legion-steer init
 ```
+
+Install it first: the hook runs the copy in your `node_modules`, and `npx`
+on a package you have not installed fetches the newest one from npm.
 
 ## What this installs and runs
 

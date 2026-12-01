@@ -5,6 +5,7 @@ import {
   realpathSync,
   rmSync,
   symlinkSync,
+  writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -56,6 +57,31 @@ describe('untrustedPlace', () => {
     }
   });
 
+  it('treats a repository cloned inside the project as foreign, but not a worktree', () => {
+    const base = realpathSync(mkdtempSync(join(tmpdir(), 'steer-clone-')));
+    mkdirSync(join(base, '.git'));
+    mkdirSync(join(base, 'vendor', 'lib', '.git'), { recursive: true });
+    mkdirSync(join(base, 'trees', 'feature'), { recursive: true });
+    writeFileSync(
+      join(base, 'trees', 'feature', '.git'),
+      `gitdir: ${join(base, '.git', 'worktrees', 'feature')}\n`,
+    );
+    try {
+      expect(untrustedPlace(base, join(base, 'vendor', 'lib', 'x.ts'))).toBe(
+        'inside another git repository',
+      );
+      expect(untrustedPlace(base, join(base, 'vendor', 'lib'))).toBe(
+        'inside another git repository',
+      );
+      expect(
+        untrustedPlace(base, join(base, 'trees', 'feature', 'x.ts')),
+      ).toBeNull();
+      expect(untrustedPlace(base, join(base, 'src', 'x.ts'))).toBeNull();
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
   it('takes the project from CLAUDE_PROJECT_DIR when Claude Code sets it', () => {
     process.env['CLAUDE_PROJECT_DIR'] = resolve('/work');
     expect(projectDir(ROOT)).toBe(resolve('/work'));
@@ -95,16 +121,18 @@ describe('the hook outside the project', () => {
   it('never copies a proposed oxlint config before the write is approved', () => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), 'steer-config-')));
     try {
-      const verdict = evaluate(dir, {
-        hook_event_name: 'PreToolUse',
-        tool_name: 'Write',
-        tool_input: {
-          file_path: join(dir, 'src', 'oxlint.config.ts'),
-          content: 'export default {};\n',
-        },
-      });
-      expect(verdict).toMatchObject({ action: 'allow', linted: false });
-      expect(verdict.notices.join('\n')).toContain('is an oxlint config');
+      for (const name of ['oxlint.config.ts', 'oxlint.config.mjs']) {
+        const verdict = evaluate(dir, {
+          hook_event_name: 'PreToolUse',
+          tool_name: 'Write',
+          tool_input: {
+            file_path: join(dir, 'src', name),
+            content: 'export default {};\n',
+          },
+        });
+        expect(verdict).toMatchObject({ action: 'allow', linted: false });
+        expect(verdict.notices.join('\n')).toContain('is an oxlint config');
+      }
       expect(readdirSync(dir)).toEqual([]);
     } finally {
       rmSync(dir, { recursive: true, force: true });

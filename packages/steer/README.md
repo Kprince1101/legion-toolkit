@@ -6,6 +6,7 @@ oversized component exists and the fix is a refactor nobody asked for.
 writes.
 
 ```sh
+npm install -D legion-steer      # first: the hook runs this local copy
 npx legion-steer init            # write or refresh the block
 npx legion-steer check           # exit 1 on drift, for CI
 npx legion-steer remove          # take out everything init added

@@ -159,14 +159,21 @@ usually committed, it runs for everyone who opens the repo in Claude Code,
 not only you.
 
 Only files inside the project are checked: `$CLAUDE_PROJECT_DIR`, which
-Claude Code sets, and not under any `node_modules`, compared after
-resolving symlinks, so a link inside the project to a directory outside it
-counts as outside. For a `.ts` or `.js` file outside that, or a `Bash`
+Claude Code sets, not under any `node_modules`, and not inside another
+repository cloned into the project (a directory below the project root
+with its own `.git` directory; git worktrees and submodules, whose `.git`
+is a file, count as the project). Paths are compared after resolving
+symlinks, so a link inside the project to a directory outside it counts as
+outside. For a `.ts` or `.js` file outside that, or a `Bash`
 command whose working directory is outside it, the hook reads no config,
 runs nothing, writes nothing, and says it did not check. So a proposed
-write into a cloned third-party repo, vendored code reached through a
-symlink, or a dependency cannot make it run that directory's `oxlint` or
-lint plugins. For a file inside the project, though, the config and
+write into a third-party repo cloned anywhere, vendored code reached
+through a symlink, or a dependency cannot make it run that directory's
+`oxlint` or lint plugins. Code copied or extracted into the project
+without its own `.git` (an unpacked tarball, a pasted vendor directory) is
+treated as the project, so a lint config it brings along applies to files
+in it; keep such code under `node_modules` or outside the project. For a
+file inside the project, though, the config and
 `oxlint` lookups below walk up past the project root, so a config or
 `oxlint` in a parent directory, your home directory included, is used when
 the repo has none of its own. On a shared machine, a project inside a
@@ -194,9 +201,9 @@ session's working directory as the project. Inside the project, each run:
   see the scratch copy for that moment: a dev server could load it, and a
   test runner in watch mode could run a proposed `*.test.ts` before you
   have approved or denied it. Stop watchers, or use `init --no-hooks`, if
-  that matters to you. A proposed oxlint config (`oxlint.config.ts` or
-  `.mts`) is never copied this way, because oxlint would run it; it is
-  linted only after it lands. After a write, `<file>` is the file itself. oxlint loads
+  that matters to you. A proposed oxlint config (`oxlint.config.*` in any
+  JavaScript or TypeScript extension) is never copied this way, because
+  oxlint would run it; it is linted only after it lands. After a write, `<file>` is the file itself. oxlint loads
   your config, including its `jsPlugins`, which is your code running.
 - **Runs `git`, read-only, for `Bash` calls**, to list what the command
   changed. Every call is `git -c core.fsmonitor=false ...`, so a

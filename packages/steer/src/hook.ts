@@ -83,8 +83,12 @@ export const isLintable = (filePath: string): boolean =>
 export const isLintConfig = (filePath: string): boolean =>
   LINT_CONFIGS.has(basename(filePath));
 
+const OXLINT_CONFIG_NAME =
+  /^(?:\.oxlintrc(?:\.jsonc?)?|oxlint\.config\.[cm]?[jt]s)$/;
+
 export const isOxlintConfig = (filePath: string): boolean =>
-  OXLINT_CONFIGS.includes(basename(filePath));
+  OXLINT_CONFIGS.includes(basename(filePath)) ||
+  OXLINT_CONFIG_NAME.test(basename(filePath));
 
 export const parsePayload = (raw: string): HookPayload => {
   try {
