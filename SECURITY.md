@@ -56,7 +56,9 @@ Prints a plan and writes nothing unless you pass `--yes`. With it, it
 creates `.oxlintrc.json` (or `eslint.config.mjs`) and `tsconfig.json` when
 they are missing, adds an `extends` entry to an existing `.oxlintrc.json`,
 and adds the `prettier` key and missing `lint` and `audit` scripts to
-`package.json`, rewriting that file as 2-space JSON. It never runs anything
+`package.json`. Both of those are read as strict JSON (a file with comments
+is refused and left alone) and rewritten as 2-space JSON, so their
+formatting is not kept. It never runs anything
 and installs nothing: it prints the install command for you to run.
 
 ## eslint-plugin-legion and legion-rules
@@ -84,7 +86,9 @@ file and its parent directories:
 | `.claude/settings.json`           | always, unless `--no-hooks`                       |
 
 `--targets agents,junie,cursor,copilot` picks the instruction files
-explicitly instead.
+explicitly instead. If one of them is a symlink (`AGENTS.md` linked to
+`CLAUDE.md`, say), the block is written into the file it points to, which
+can be outside the repo.
 
 In the instruction files it writes only its block, between its markers:
 
