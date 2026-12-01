@@ -169,7 +169,12 @@ symlink, or a dependency cannot make it run that directory's `oxlint` or
 lint plugins. For a file inside the project, though, the config and
 `oxlint` lookups below walk up past the project root, so a config or
 `oxlint` in a parent directory, your home directory included, is used when
-the repo has none of its own. Inside the project, each run:
+the repo has none of its own. On a shared machine, a project inside a
+directory other users can write to (anywhere under `/tmp`, say) lets them
+plant that config or `oxlint` and have the hook run it as you; give the
+repo its own `.oxlintrc.json` and local `oxlint`, or keep it somewhere only
+you can write. If `$CLAUDE_PROJECT_DIR` is not set, the hook takes the
+session's working directory as the project. Inside the project, each run:
 
 - **Reads** the payload, the file being written, and the nearest oxlint
   config (`.oxlintrc.json`, `.oxlintrc.jsonc`, `oxlint.config.ts` or
