@@ -19,7 +19,7 @@ on a package you have not installed fetches the newest one from npm.
 - No install scripts and no third-party runtime dependencies, in any package; CI fails if either changes.
 - Nothing is sent off the machine, except by two tools `legion-audit` runs for you: your package manager's `audit` and, on Expo projects, `expo-doctor` (`--no-deps-audit`, `--no-expo-doctor`).
 - Every version is published from GitHub Actions with npm provenance.
-- `legion-steer init` writes a marked block into your agent instruction files and two hook entries into `.claude/settings.json`; the hook runs your local `oxlint` on a scratch copy and read-only `git`. `legion-steer remove` undoes it byte for byte.
+- `legion-steer init` writes a marked block into your agent instruction files and two hook entries into `.claude/settings.json`; the hook runs your local `oxlint` on a scratch copy and read-only `git`. `legion-steer remove` undoes it byte for byte (edge cases in SECURITY.md).
 - [SECURITY.md](SECURITY.md) lists every file written and every command run.
 
 ## What `legion-steer init` does

@@ -3,10 +3,12 @@
 ---
 
 `legion-steer remove` takes out everything `init` added: the marker block in
-each instruction file and the hook entries in `.claude/settings.json`, and
-deletes a file or directory `init` created once it is empty. `init` then
-`remove` leaves the repo byte-identical, including files that already had
-content of your own.
+each instruction file and the hook entries in `.claude/settings.json`.
+`init` records the files, directories and settings keys it created in
+`$XDG_STATE_HOME/legion-steer/` (outside the repo), and `remove` deletes
+only those, once empty. `init` then `remove` leaves the repo byte-identical,
+including files that already had content of your own, a `{}` settings file,
+empty directories you made, and a symlinked `AGENTS.md`.
 
 `init` now edits `.claude/settings.json` as text, adding its two entries and
 leaving the rest of the file, formatting included, exactly as it was. It

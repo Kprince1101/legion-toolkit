@@ -1,33 +1,31 @@
 import { spawnSync } from 'node:child_process';
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   rmSync,
-  statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { recommended } from 'legion-rules';
 import { renderBlock, START, END } from './block.js';
-import {
-  mergeBlock,
-  removeManagedBlock,
-  unmergeBlock,
-  writeManagedBlock,
-} from './managed.js';
+import { initRepo, removeRepo } from './lifecycle.js';
+import { mergeBlock, unmergeBlock } from './managed.js';
 import {
   HOOK_COMMAND,
   LEGACY_COMMANDS,
   mergeSettingsText,
-  registerHooks,
   SETTINGS_FILE,
   unmergeSettingsText,
   unregisterHooks,
 } from './settings.js';
+import { readCreated } from './state.js';
 import { resolveTargets, TARGETS } from './targets.js';
 
 const CLI = resolve(__dirname, '..', 'dist', 'cli.js');
@@ -40,9 +38,18 @@ const block = renderBlock({
 });
 
 const roots: string[] = [];
+const STATE_HOME = mkdtempSync(join(tmpdir(), 'steer-state-'));
+const previousStateHome = process.env['XDG_STATE_HOME'];
+
+beforeAll(() => {
+  process.env['XDG_STATE_HOME'] = STATE_HOME;
+});
 
 afterAll(() => {
   for (const root of roots) rmSync(root, { recursive: true, force: true });
+  rmSync(STATE_HOME, { recursive: true, force: true });
+  if (previousStateHome === undefined) delete process.env['XDG_STATE_HOME'];
+  else process.env['XDG_STATE_HOME'] = previousStateHome;
 });
 
 const repo = (files: Record<string, string>, dirs: string[] = []): string => {
@@ -60,7 +67,10 @@ const snapshot = (root: string, at = ''): Record<string, string> => {
   const tree: Record<string, string> = {};
   for (const name of readdirSync(join(root, at)).sort()) {
     const path = join(at, name);
-    if (statSync(join(root, path)).isDirectory()) {
+    const stat = lstatSync(join(root, path));
+    if (stat.isSymbolicLink()) {
+      tree[path] = `-> ${readlinkSync(join(root, path))}`;
+    } else if (stat.isDirectory()) {
       tree[`${path}/`] = '';
       Object.assign(tree, snapshot(root, path));
     } else {
@@ -71,15 +81,11 @@ const snapshot = (root: string, at = ''): Record<string, string> => {
 };
 
 const init = (root: string, targets: string[] = []): void => {
-  for (const target of resolveTargets(root, targets)) {
-    writeManagedBlock(root, target.file, block);
-  }
-  registerHooks(root);
+  initRepo(root, resolveTargets(root, targets), block, true);
 };
 
 const remove = (root: string): void => {
-  for (const target of TARGETS) removeManagedBlock(root, target.file);
-  unregisterHooks(root);
+  removeRepo(root, TARGETS, true, true);
 };
 
 const CLAUDE_CODE_SETTINGS = `${JSON.stringify(
@@ -219,9 +225,88 @@ describe('legion-steer remove after init', () => {
       null,
       2,
     )}\n`;
-    const { text, removed } = unmergeSettingsText(legacy);
-    expect(removed).toEqual(['PreToolUse Write']);
-    expect(text).toBe('{}\n');
+    const kept = unmergeSettingsText(legacy);
+    expect(kept.removed).toEqual(['PreToolUse Write']);
+    expect(JSON.parse(kept.text)).toEqual({ hooks: { PreToolUse: [] } });
+    const created = unmergeSettingsText(legacy, ['hooks', 'hooks.PreToolUse']);
+    expect(created.text).toBe('{}\n');
+  });
+
+  it('keeps an AGENTS.md symlink and writes the rest through it', () => {
+    for (const original of ['', '# Claude\n\nKeep this.\n']) {
+      const root = repo({ 'CLAUDE.md': original });
+      symlinkSync('CLAUDE.md', join(root, 'AGENTS.md'));
+      const before = snapshot(root);
+      init(root, ['agents']);
+      expect(readFileSync(join(root, 'CLAUDE.md'), 'utf8')).toContain(START);
+      remove(root);
+      expect(lstatSync(join(root, 'AGENTS.md')).isSymbolicLink()).toBe(true);
+      expect(snapshot(root)).toEqual(before);
+    }
+  });
+
+  it('keeps a dangling AGENTS.md symlink that init wrote through', () => {
+    const root = repo({});
+    symlinkSync('CLAUDE.md', join(root, 'AGENTS.md'));
+    init(root, ['agents']);
+    expect(readFileSync(join(root, 'CLAUDE.md'), 'utf8')).toContain(START);
+    remove(root);
+    expect(lstatSync(join(root, 'AGENTS.md')).isSymbolicLink()).toBe(true);
+    expect(readFileSync(join(root, 'CLAUDE.md'), 'utf8')).toBe('');
+  });
+
+  it('keeps settings files the user already had, even with nothing in them', () => {
+    for (const original of [
+      '{}\n',
+      '{"hooks":{}}',
+      '{\n  "hooks": {\n    "PreToolUse": []\n  }\n}\n',
+    ]) {
+      const root = repo({ '.claude/settings.json': original });
+      const before = snapshot(root);
+      init(root, ['agents']);
+      remove(root);
+      expect(snapshot(root)).toEqual(before);
+    }
+  });
+
+  it('keeps empty directories and files the user already had', () => {
+    const root = repo({ 'AGENTS.md': '' }, ['.cursor', '.junie', '.claude']);
+    const before = snapshot(root);
+    init(root);
+    expect(existsSync(join(root, '.cursor', 'rules', 'legion.mdc'))).toBe(true);
+    expect(existsSync(join(root, '.junie', 'guidelines.md'))).toBe(true);
+    remove(root);
+    expect(snapshot(root)).toEqual(before);
+  });
+
+  it('records what init created outside the repo, and forgets it on remove', () => {
+    const root = repo({ '.cursor/mcp.json': '{}\n' });
+    init(root, ['cursor']);
+    expect(readCreated(root)?.paths.sort()).toEqual([
+      '.claude',
+      '.claude/settings.json',
+      '.cursor/rules',
+      '.cursor/rules/legion.mdc',
+    ]);
+    expect(readdirSync(root).sort()).toEqual(['.claude', '.cursor']);
+    remove(root);
+    expect(readCreated(root)).toBeNull();
+  });
+
+  it('deletes nothing when it has no record of what init created', () => {
+    const root = repo({});
+    init(root);
+    rmSync(STATE_HOME, { recursive: true, force: true });
+    remove(root);
+    expect(snapshot(root)).toEqual({
+      '.claude/': '',
+      '.claude/settings.json': `${JSON.stringify(
+        { hooks: { PreToolUse: [], PostToolUse: [] } },
+        null,
+        2,
+      )}\n`,
+      'AGENTS.md': '',
+    });
   });
 
   it('replaces the older npx hook command on init, so the hook can never fetch from the registry', () => {

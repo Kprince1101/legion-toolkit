@@ -17,6 +17,9 @@ import {
   serialize,
 } from './json-text.js';
 import type { JsonNode } from './json-text.js';
+import { missingPaths } from './managed.js';
+import { NOTHING_CREATED } from './state.js';
+import type { Created } from './state.js';
 
 export const SETTINGS_FILE = join('.claude', 'settings.json');
 
@@ -133,21 +136,41 @@ const childCount = (node: JsonNode): number => {
   return 0;
 };
 
-const dropHooksIfEmpty = (text: string): string => {
+export const HOOKS_KEY = 'hooks';
+
+export const eventKey = (event: string): string => `hooks.${event}`;
+
+const dropHooksIfEmpty = (
+  text: string,
+  droppable: ReadonlySet<string>,
+): string => {
+  if (!droppable.has(HOOKS_KEY)) return text;
   const root = parseSettings(text);
   const hooks = memberOf(root, 'hooks')?.value;
   if (hooks === undefined || childCount(hooks) > 0) return text;
   return removeChild(text, root, memberIndex(root, 'hooks'));
 };
 
-const dropEventIfEmpty = (text: string, event: string): string => {
+const dropEventIfEmpty = (
+  text: string,
+  event: string,
+  droppable: ReadonlySet<string>,
+): string => {
+  if (!droppable.has(eventKey(event))) return text;
   const hooks = memberOf(parseSettings(text), 'hooks')?.value;
   const list = hooks && memberOf(hooks, event)?.value;
   if (!hooks || !list || childCount(list) > 0) return text;
-  return dropHooksIfEmpty(removeChild(text, hooks, memberIndex(hooks, event)));
+  return dropHooksIfEmpty(
+    removeChild(text, hooks, memberIndex(hooks, event)),
+    droppable,
+  );
 };
 
-export const removeHook = (text: string, hook: OurHook): string => {
+export const removeHook = (
+  text: string,
+  hook: OurHook,
+  droppable: ReadonlySet<string> = new Set(),
+): string => {
   const path = pathTo(text, hook);
   if (childCount(path.inner) > 1) {
     return removeChild(text, path.inner, hook.hookIndex);
@@ -155,6 +178,7 @@ export const removeHook = (text: string, hook: OurHook): string => {
   return dropEventIfEmpty(
     removeChild(text, path.list, hook.matcherIndex),
     hook.event,
+    droppable,
   );
 };
 
@@ -163,16 +187,26 @@ const labelOf = (hook: OurHook): string => `${hook.event} ${hook.matcher}`;
 export const stripHooks = (
   text: string,
   shouldRemove: (hook: OurHook) => boolean,
+  droppable: ReadonlySet<string> = new Set(),
 ): { text: string; removed: string[] } => {
   const removed: string[] = [];
   let current = text;
   let target = findOurHooks(current).findLast(shouldRemove);
   while (target !== undefined) {
-    current = removeHook(current, target);
+    current = removeHook(current, target, droppable);
     removed.unshift(labelOf(target));
     target = findOurHooks(current).findLast(shouldRemove);
   }
   return { text: current, removed };
+};
+
+const presentKeys = (text: string): Set<string> => {
+  const hooks = memberOf(parseSettings(text), 'hooks')?.value;
+  if (hooks === undefined) return new Set();
+  const keys = new Set([HOOKS_KEY]);
+  if (hooks.kind !== 'object') return keys;
+  for (const member of hooks.members) keys.add(eventKey(member.key));
+  return keys;
 };
 
 const isWanted = (hook: OurHook): boolean =>
@@ -211,8 +245,9 @@ export const addHook = (
 
 export const mergeSettingsText = (
   text: string,
-): { text: string } & HookChanges => {
+): { text: string; keys: string[] } & HookChanges => {
   const pruned = stripHooks(text, (hook) => !isWanted(hook));
+  const before = presentKeys(pruned.text);
   let current = pruned.text;
   const added: string[] = [];
   for (const [event, matcher] of WANTED) {
@@ -224,12 +259,15 @@ export const mergeSettingsText = (
     current = addHook(current, event, matcher);
     added.push(`${event} ${matcher}`);
   }
-  return { text: current, added, removed: pruned.removed };
+  const keys = [...presentKeys(current)].filter((key) => !before.has(key));
+  return { text: current, keys, added, removed: pruned.removed };
 };
 
 export const unmergeSettingsText = (
   text: string,
-): { text: string; removed: string[] } => stripHooks(text, () => true);
+  createdKeys: string[] = [],
+): { text: string; removed: string[] } =>
+  stripHooks(text, () => true, new Set(createdKeys));
 
 interface HookEntry {
   type?: string;
@@ -272,14 +310,20 @@ export const readSettings = (root: string): Settings => {
   return JSON.parse(text) as Settings;
 };
 
-export const registerHooks = (root: string): HookChanges => {
-  const before = readSettingsText(root) ?? EMPTY_SETTINGS;
-  const { text, added, removed } = mergeSettingsText(before);
-  if (text === before) return { added, removed };
+export interface Registered extends HookChanges {
+  created: Created;
+}
+
+export const registerHooks = (root: string): Registered => {
+  const existing = readSettingsText(root);
+  const before = existing ?? EMPTY_SETTINGS;
+  const { text, keys, added, removed } = mergeSettingsText(before);
+  if (text === before) return { added, removed, created: NOTHING_CREATED };
   const path = settingsPath(root);
+  const paths = missingPaths(root, SETTINGS_FILE);
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, text);
-  return { added, removed };
+  return { added, removed, created: { paths, keys } };
 };
 
 const removeIfEmpty = (directory: string): void => {
@@ -290,17 +334,19 @@ const removeIfEmpty = (directory: string): void => {
 
 export const unregisterHooks = (
   root: string,
+  created: Created = NOTHING_CREATED,
 ): { removed: string[]; deleted: boolean } => {
   const before = readSettingsText(root);
   if (before === null) return { removed: [], deleted: false };
-  const { text, removed } = unmergeSettingsText(before);
+  const { text, removed } = unmergeSettingsText(before, created.keys);
   if (text === before) return { removed, deleted: false };
   const path = settingsPath(root);
-  if (text !== EMPTY_SETTINGS) {
+  const ours = new Set(created.paths);
+  if (text !== EMPTY_SETTINGS || !ours.has(SETTINGS_FILE)) {
     writeFileSync(path, text);
     return { removed, deleted: false };
   }
   rmSync(path);
-  removeIfEmpty(dirname(path));
+  if (ours.has(dirname(SETTINGS_FILE))) removeIfEmpty(dirname(path));
   return { removed, deleted: true };
 };

@@ -90,6 +90,15 @@ explicitly instead. If one of them is a symlink (`AGENTS.md` linked to
 `CLAUDE.md`, say), the block is written into the file it points to, which
 can be outside the repo.
 
+Outside the repo, `init` writes one more file when it created anything:
+a list of the files, directories and `.claude/settings.json` keys it
+created, so `remove` deletes those and nothing that was already yours. It
+is `$XDG_STATE_HOME/legion-steer/repos/<hash>.json`, by default
+`~/.local/state/legion-steer/repos/<hash>.json` (`%LOCALAPPDATA%` on
+Windows), where `<hash>` is a SHA-256 of the repo's real path. The
+directory is created `0700` and the file `0600`; it holds the repo's path
+and that list, nothing else. A full `remove` deletes it.
+
 In the instruction files it writes only its block, between its markers:
 
 ```md
@@ -251,18 +260,32 @@ npx legion-steer remove
 ```
 
 That takes out the marker block from all four instruction files and every
-hook entry whose command is `legion-steer`'s, and nothing else. A file or
-directory that `init` created and that is left empty is deleted, so after
-`init` then `remove` the repo is byte-identical to before; `src/remove.test.ts`
-proves it, including for files that already had your content. Two cases it
-cannot tell apart from ones it created: a file that was empty before `init`
-is deleted, and an empty `hooks` object or event list in
-`.claude/settings.json` that `init` filled is removed.
+hook entry whose command is `legion-steer`'s, and nothing else. It deletes
+a file, directory or `hooks` key only if the record above says `init`
+created it and it is now empty, so after `init` then `remove` the repo is
+byte-identical to before. `src/remove.test.ts` proves it for files that
+already had your content, an empty `AGENTS.md`, a `{}` settings file, an
+empty `hooks` object or event list, and empty `.claude/`, `.cursor/` and
+`.junie/` directories you made yourself.
+
+The edge cases:
+
+- **A symlinked instruction file** (`AGENTS.md` linked to `CLAUDE.md`)
+  keeps its link; the remaining text is written through it. If the link
+  was dangling, `init` created the file it points to, and `remove` leaves
+  that file in place, empty.
+- **No record** (`init` ran on another machine or as another user, ran
+  before 0.6, or the record was deleted): `remove` still takes out every
+  block and hook entry, but deletes no file, directory or key, so you may
+  be left with an empty `AGENTS.md` or `"PreToolUse": []`. It says so.
+- **Something added after `init`** to a file or directory it created keeps
+  that file or directory, minus the block.
 
 Then, if you want nothing left:
 
 ```sh
 rm -rf "${TMPDIR:-/tmp}/legion-steer-$(id -u)"   # hook state, normally empty
+rm -rf "${XDG_STATE_HOME:-$HOME/.local/state}/legion-steer"   # init records, gone after remove
 npm uninstall legion-steer              # or legion-toolkit; yarn remove / pnpm remove
 ```
 

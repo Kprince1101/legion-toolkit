@@ -12,12 +12,10 @@ import { parseSteerArgs } from './cli-args.js';
 import type { SteerArgs } from './cli-args.js';
 import { getErrorMessage } from './errors.js';
 import { hookResponse } from './respond.js';
-import { registerHooks, SETTINGS_FILE, unregisterHooks } from './settings.js';
-import {
-  checkManagedBlock,
-  removeManagedBlock,
-  writeManagedBlock,
-} from './managed.js';
+import { initRepo, removeRepo } from './lifecycle.js';
+import { SETTINGS_FILE } from './settings.js';
+import { checkManagedBlock } from './managed.js';
+import { recordPath } from './state.js';
 import { resolveTargets, TARGETS } from './targets.js';
 import type { SteerTarget } from './targets.js';
 
@@ -68,16 +66,17 @@ const blockFor = (args: SteerArgs): string => {
 
 const runInit = (args: SteerArgs): number => {
   const root = resolve(args.root);
-  const block = blockFor(args);
   const targets = resolveTargets(root, args.targets);
-  for (const target of targets) {
-    const result = writeManagedBlock(root, target.file, block);
-    console.log(`  ${result.outcome.padEnd(9)} ${result.path}`);
+  const result = initRepo(root, targets, blockFor(args), args.hooks);
+  for (const file of result.files) {
+    console.log(`  ${file.outcome.padEnd(9)} ${file.path}`);
   }
-  if (args.hooks) {
-    const { added, removed } = registerHooks(root);
-    for (const entry of removed) console.log(`  unhook    ${entry}`);
-    for (const entry of added) console.log(`  hook      ${entry}`);
+  for (const entry of result.hooks.removed) console.log(`  unhook    ${entry}`);
+  for (const entry of result.hooks.added) console.log(`  hook      ${entry}`);
+  if (!result.recorded) {
+    console.error(
+      `legion-steer: could not record what init created in ${recordPath(root)}, so remove will empty those files instead of deleting them`,
+    );
   }
   console.log(
     `\nSteered ${targets.length} file(s) from the ${args.preset} preset.`,
@@ -92,21 +91,24 @@ const removalTargets = (args: SteerArgs): SteerTarget[] => {
 
 const runRemove = (args: SteerArgs): number => {
   const root = resolve(args.root);
-  let changed = 0;
-  for (const target of removalTargets(args)) {
-    const result = removeManagedBlock(root, target.file);
-    if (result.outcome === 'absent') continue;
-    changed += 1;
-    console.log(`  ${result.outcome.padEnd(9)} ${result.path}`);
+  const complete = args.targets.length === 0;
+  const result = removeRepo(root, removalTargets(args), args.hooks, complete);
+  const touched = result.files.filter((file) => file.outcome !== 'absent');
+  for (const file of touched) {
+    console.log(`  ${file.outcome.padEnd(9)} ${file.path}`);
   }
-  if (args.hooks) {
-    const { removed, deleted } = unregisterHooks(root);
-    for (const entry of removed) console.log(`  unhook    ${entry}`);
-    if (deleted) console.log(`  deleted   ${SETTINGS_FILE}`);
-    changed += removed.length;
+  for (const entry of result.unhooked) console.log(`  unhook    ${entry}`);
+  if (result.settingsDeleted) console.log(`  deleted   ${SETTINGS_FILE}`);
+  if (touched.length + result.unhooked.length === 0) {
+    console.log('legion-steer: nothing to remove');
+    return 0;
   }
-  if (changed === 0) console.log('legion-steer: nothing to remove');
-  else console.log('\nRemoved everything legion-steer init added.');
+  if (!result.hadRecord) {
+    console.log(
+      '\nNo record of what init created here, so no file or directory was deleted; any left empty are yours to delete.',
+    );
+  }
+  console.log('\nRemoved everything legion-steer init added.');
   return 0;
 };
 

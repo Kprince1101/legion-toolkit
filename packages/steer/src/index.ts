@@ -75,5 +75,15 @@ export {
   SETTINGS_FILE,
   WANTED,
 } from './settings.js';
-export type { HookChanges, Settings } from './settings.js';
+export type { HookChanges, Registered, Settings } from './settings.js';
+export { initRepo, removeRepo } from './lifecycle.js';
+export type { InitResult, RemoveResult } from './lifecycle.js';
+export {
+  forgetCreated,
+  readCreated,
+  recordCreated,
+  recordPath,
+  stateHome,
+} from './state.js';
+export type { Created } from './state.js';
 export type { SteerTarget } from './targets.js';

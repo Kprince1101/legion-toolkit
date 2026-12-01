@@ -68,12 +68,15 @@ npx legion-steer remove
 ```
 
 Takes the block out of all four files and every `legion-steer` hook entry
-out of `.claude/settings.json`, and nothing else. A file or directory left
-empty is deleted, so `init` then `remove` leaves the repo byte-identical,
-including files that had your own content before `init` (`src/remove.test.ts`).
-The only cases it cannot tell from ones it created: a file that was empty
-before `init` is deleted, and an empty `hooks` object or event list that
-`init` filled is removed.
+out of `.claude/settings.json`, and nothing else. `init` records what it
+created (files, directories, `hooks` keys) in your user state directory,
+outside the repo, and `remove` deletes only those, once empty. So `init`
+then `remove` leaves the repo byte-identical, including files that had your
+own content, a `{}` settings file and empty directories you made
+(`src/remove.test.ts`). A symlinked `AGENTS.md` keeps its link. Without
+that record (init ran elsewhere), `remove` deletes nothing and may leave
+empty files behind. [SECURITY.md](../../SECURITY.md#how-to-remove-it) has
+the details.
 
 ## Relationship to LEGION-STANDARDS
 
