@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   rmSync,
@@ -13,15 +14,14 @@ import { realPath } from './boundary.js';
 export interface Created {
   paths: string[];
   keys: string[];
+  ids: Record<string, string>;
 }
 
-interface StateRecord {
+interface StateRecord extends Created {
   root: string;
-  paths: string[];
-  keys: string[];
 }
 
-export const NOTHING_CREATED: Created = { paths: [], keys: [] };
+export const NOTHING_CREATED: Created = { paths: [], keys: [], ids: {} };
 
 export const stateHome = (): string => {
   const xdg = process.env['XDG_STATE_HOME'];
@@ -38,9 +38,49 @@ export const recordPath = (root: string): string => {
   return join(stateHome(), 'repos', `${key.slice(0, 32)}.json`);
 };
 
+export const identityOf = (root: string, relative: string): string | null => {
+  try {
+    const stat = lstatSync(join(root, relative), { bigint: true });
+    return `${stat.dev}:${stat.ino}:${stat.birthtimeNs}`;
+  } catch {
+    return null;
+  }
+};
+
+export const identitiesOf = (
+  root: string,
+  paths: string[],
+): Record<string, string> => {
+  const ids: Record<string, string> = {};
+  for (const path of paths) {
+    const id = identityOf(root, path);
+    if (id !== null) ids[path] = id;
+  }
+  return ids;
+};
+
+export const stillOurs = (
+  root: string,
+  created: Created,
+  relative: string,
+): boolean => {
+  const recorded = created.ids[relative];
+  if (recorded === undefined || !created.paths.includes(relative)) return false;
+  return identityOf(root, relative) === recorded;
+};
+
 const strings = (value: unknown): string[] => {
   if (!Array.isArray(value)) return [];
   return value.filter((item): item is string => typeof item === 'string');
+};
+
+const idsOf = (value: unknown): Record<string, string> => {
+  if (typeof value !== 'object' || value === null) return {};
+  return Object.fromEntries(
+    Object.entries(value).filter(
+      (entry): entry is [string, string] => typeof entry[1] === 'string',
+    ),
+  );
 };
 
 export const readCreated = (root: string): Created | null => {
@@ -50,19 +90,31 @@ export const readCreated = (root: string): Created | null => {
     const parsed = JSON.parse(
       readFileSync(path, 'utf8'),
     ) as Partial<StateRecord>;
-    return { paths: strings(parsed.paths), keys: strings(parsed.keys) };
+    return {
+      paths: strings(parsed.paths),
+      keys: strings(parsed.keys),
+      ids: idsOf(parsed.ids),
+    };
   } catch {
     return null;
   }
 };
 
-const union = (a: string[], b: string[]): string[] => [
+export const union = (a: string[], b: string[]): string[] => [
   ...new Set([...a, ...b]),
 ];
 
 export const forgetCreated = (root: string): void => {
   rmSync(recordPath(root), { force: true });
 };
+
+const onlyPaths = (
+  ids: Record<string, string>,
+  paths: string[],
+): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(ids).filter(([path]) => paths.includes(path)),
+  );
 
 export const writeCreated = (root: string, created: Created): boolean => {
   if (created.paths.length === 0 && created.keys.length === 0) {
@@ -73,6 +125,7 @@ export const writeCreated = (root: string, created: Created): boolean => {
     root: realPath(root),
     paths: created.paths,
     keys: created.keys,
+    ids: onlyPaths(created.ids, created.paths),
   };
   try {
     const path = recordPath(root);
@@ -84,21 +137,13 @@ export const writeCreated = (root: string, created: Created): boolean => {
   }
 };
 
-export const recordCreated = (root: string, created: Created): boolean => {
-  if (created.paths.length === 0 && created.keys.length === 0) return true;
-  const previous = readCreated(root) ?? NOTHING_CREATED;
-  return writeCreated(root, {
-    paths: union(previous.paths, created.paths),
-    keys: union(previous.keys, created.keys),
-  });
-};
-
 export const withoutHandled = (
   created: Created,
   paths: ReadonlySet<string>,
   keys: boolean,
 ): Created => {
   const remaining = created.paths.filter((path) => !paths.has(path));
-  if (keys) return { paths: remaining, keys: [] };
-  return { paths: remaining, keys: created.keys };
+  const ids = onlyPaths(created.ids, remaining);
+  if (keys) return { paths: remaining, keys: [], ids };
+  return { paths: remaining, keys: created.keys, ids };
 };

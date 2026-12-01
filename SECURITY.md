@@ -96,8 +96,13 @@ created, so `remove` deletes those and nothing that was already yours. It
 is `$XDG_STATE_HOME/legion-steer/repos/<hash>.json`, by default
 `~/.local/state/legion-steer/repos/<hash>.json` (`%LOCALAPPDATA%` on
 Windows), where `<hash>` is a SHA-256 of the repo's real path. The
-directory is created `0700` and the file `0600`; it holds the repo's path
-and that list, nothing else. Each `remove` drops from the list what it
+directory is created `0700` and the file `0600`; it holds the repo's path,
+that list, and each listed path's identity (device, inode and creation
+time from `lstat`), nothing else. `remove` deletes a listed path only if
+its identity still matches, so a file or directory you deleted and made
+again yourself (by hand, or after `git clean`) is never deleted, and the
+next `init` drops listed paths that are gone or no longer match before
+adding what it creates. Each `remove` drops from the list what it
 handled (the files of the targets it ran on and their directories, and the
 settings file, `.claude/` and keys when it ran on the hooks), and the
 record is deleted once nothing it lists is left. So it stays only after a
@@ -296,8 +301,10 @@ npm uninstall legion-steer              # or legion-toolkit; yarn remove / pnpm 
 By hand, the same thing is: delete everything from
 `<!-- legion-steer:start -->` to `<!-- legion-steer:end -->` in the four
 files above, delete the two `hooks` entries whose command ends in
-`legion-steer hook` from `.claude/settings.json`, and delete any of those
-files or directories that are now empty and were not there before.
+`legion-steer hook` from `.claude/settings.json`, delete any of those
+files or directories that are now empty and were not there before, and
+delete the record at `$XDG_STATE_HOME/legion-steer/repos/<hash>.json`
+(by default under `~/.local/state`).
 
 ## Reporting
 

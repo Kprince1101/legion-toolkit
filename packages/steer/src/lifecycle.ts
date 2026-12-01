@@ -1,14 +1,22 @@
 import { parentsOf, removeManagedBlock, writeManagedBlock } from './managed.js';
-import type { RemoveTarget, WriteTarget } from './managed.js';
-import { registerHooks, SETTINGS_FILE, unregisterHooks } from './settings.js';
+import type { IsOurs, RemoveTarget, WriteTarget } from './managed.js';
+import {
+  registerHooks,
+  SETTINGS_FILE,
+  settingsKeys,
+  unregisterHooks,
+} from './settings.js';
 import type { HookChanges } from './settings.js';
 import {
+  identitiesOf,
   NOTHING_CREATED,
   readCreated,
-  recordCreated,
+  stillOurs,
+  union,
   withoutHandled,
   writeCreated,
 } from './state.js';
+import type { Created } from './state.js';
 import type { SteerTarget } from './targets.js';
 
 export interface InitResult {
@@ -24,33 +32,44 @@ export interface RemoveResult {
   hadRecord: boolean;
 }
 
+const liveKeys = (root: string, created: Created): string[] => {
+  if (created.paths.includes(SETTINGS_FILE)) {
+    if (!stillOurs(root, created, SETTINGS_FILE)) return [];
+  }
+  const present = settingsKeys(root);
+  return created.keys.filter((key) => present.has(key));
+};
+
+export const liveRecord = (root: string, created: Created): Created => {
+  const paths = created.paths.filter((path) => stillOurs(root, created, path));
+  return { paths, keys: liveKeys(root, created), ids: created.ids };
+};
+
 export const initRepo = (
   root: string,
   targets: SteerTarget[],
   block: string,
   hooks: boolean,
 ): InitResult => {
+  const previous = liveRecord(root, readCreated(root) ?? NOTHING_CREATED);
   const files = targets.map((target) =>
     writeManagedBlock(root, target.file, block),
   );
   const paths = files.flatMap((file) => file.created);
-  if (!hooks) {
-    return {
-      files,
-      hooks: { added: [], removed: [] },
-      recorded: recordCreated(root, { paths, keys: [] }),
-    };
+  let hookChanges: HookChanges = { added: [], removed: [] };
+  let keys: string[] = [];
+  if (hooks) {
+    const registered = registerHooks(root);
+    hookChanges = { added: registered.added, removed: registered.removed };
+    paths.push(...registered.created.paths);
+    keys = registered.created.keys;
   }
-  const registered = registerHooks(root);
-  const recorded = recordCreated(root, {
-    paths: [...paths, ...registered.created.paths],
-    keys: registered.created.keys,
+  const recorded = writeCreated(root, {
+    paths: union(previous.paths, paths),
+    keys: union(previous.keys, keys),
+    ids: { ...previous.ids, ...identitiesOf(root, paths) },
   });
-  return {
-    files,
-    hooks: { added: registered.added, removed: registered.removed },
-    recorded,
-  };
+  return { files, hooks: hookChanges, recorded };
 };
 
 const handledPaths = (targets: SteerTarget[], hooks: boolean): Set<string> => {
@@ -73,14 +92,14 @@ export const removeRepo = (
 ): RemoveResult => {
   const record = readCreated(root);
   const created = record ?? NOTHING_CREATED;
-  const paths = new Set(created.paths);
+  const isOurs: IsOurs = (relative) => stillOurs(root, created, relative);
   const files = targets.map((target) =>
-    removeManagedBlock(root, target.file, paths),
+    removeManagedBlock(root, target.file, isOurs),
   );
   let unhooked: string[] = [];
   let settingsDeleted = false;
   if (hooks) {
-    const result = unregisterHooks(root, created);
+    const result = unregisterHooks(root, liveKeys(root, created), isOurs);
     unhooked = result.removed;
     settingsDeleted = result.deleted;
   }

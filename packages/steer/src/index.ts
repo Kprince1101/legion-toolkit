@@ -76,14 +76,16 @@ export {
   WANTED,
 } from './settings.js';
 export type { HookChanges, Registered, Settings } from './settings.js';
-export { initRepo, removeRepo } from './lifecycle.js';
+export { initRepo, liveRecord, removeRepo } from './lifecycle.js';
 export type { InitResult, RemoveResult } from './lifecycle.js';
 export {
   forgetCreated,
+  identityOf,
   readCreated,
-  recordCreated,
   recordPath,
   stateHome,
+  stillOurs,
+  writeCreated,
 } from './state.js';
 export type { Created } from './state.js';
 export type { SteerTarget } from './targets.js';

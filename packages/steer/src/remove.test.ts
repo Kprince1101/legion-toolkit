@@ -296,6 +296,35 @@ describe('legion-steer remove after init', () => {
     expect(readCreated(root)).toBeNull();
   });
 
+  it('spares files the user recreated after undoing init by hand', () => {
+    const root = repo({});
+    init(root);
+    expect(readCreated(root)?.paths.sort()).toEqual([
+      '.claude',
+      '.claude/settings.json',
+      'AGENTS.md',
+    ]);
+    rmSync(join(root, 'AGENTS.md'));
+    rmSync(join(root, '.claude'), { recursive: true });
+    writeFileSync(join(root, 'AGENTS.md'), '');
+    mkdirSync(join(root, '.claude'));
+    writeFileSync(join(root, SETTINGS_FILE), '{}\n');
+    const before = snapshot(root);
+    init(root);
+    expect(readCreated(root)?.paths).toEqual([]);
+    remove(root);
+    expect(snapshot(root)).toEqual(before);
+  });
+
+  it('spares a recreated file even when remove runs without a fresh init', () => {
+    const root = repo({});
+    init(root);
+    rmSync(join(root, 'AGENTS.md'));
+    writeFileSync(join(root, 'AGENTS.md'), `${block}\n`);
+    remove(root);
+    expect(readFileSync(join(root, 'AGENTS.md'), 'utf8')).toBe('');
+  });
+
   it('drops what a partial remove handled from the record, so a later remove spares the user', () => {
     const root = repo({});
     initRepo(root, resolveTargets(root, []), block, false);
@@ -327,15 +356,21 @@ describe('legion-steer remove after init', () => {
     const root = repo({ '.cursor/mcp.json': '{}\n' });
     init(root, ['agents', 'cursor']);
     removeRepo(root, byId(['agents']), false);
-    expect(readCreated(root)).toEqual({
-      paths: [
-        '.cursor/rules',
-        '.cursor/rules/legion.mdc',
-        '.claude',
-        '.claude/settings.json',
-      ],
-      keys: ['hooks', 'hooks.PreToolUse', 'hooks.PostToolUse'],
-    });
+    const record = readCreated(root);
+    expect(record?.paths).toEqual([
+      '.cursor/rules',
+      '.cursor/rules/legion.mdc',
+      '.claude',
+      '.claude/settings.json',
+    ]);
+    expect(record?.keys).toEqual([
+      'hooks',
+      'hooks.PreToolUse',
+      'hooks.PostToolUse',
+    ]);
+    expect(Object.keys(record?.ids ?? {}).sort()).toEqual(
+      [...(record?.paths ?? [])].sort(),
+    );
     remove(root);
     expect(readCreated(root)).toBeNull();
     expect(snapshot(root)).toEqual({

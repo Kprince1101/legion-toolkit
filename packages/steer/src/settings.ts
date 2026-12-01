@@ -18,8 +18,7 @@ import {
 } from './json-text.js';
 import type { JsonNode } from './json-text.js';
 import { missingPaths } from './managed.js';
-import { NOTHING_CREATED } from './state.js';
-import type { Created } from './state.js';
+import type { IsOurs } from './managed.js';
 
 export const SETTINGS_FILE = join('.claude', 'settings.json');
 
@@ -311,14 +310,16 @@ export const readSettings = (root: string): Settings => {
 };
 
 export interface Registered extends HookChanges {
-  created: Created;
+  created: { paths: string[]; keys: string[] };
 }
 
 export const registerHooks = (root: string): Registered => {
   const existing = readSettingsText(root);
   const before = existing ?? EMPTY_SETTINGS;
   const { text, keys, added, removed } = mergeSettingsText(before);
-  if (text === before) return { added, removed, created: NOTHING_CREATED };
+  if (text === before) {
+    return { added, removed, created: { paths: [], keys: [] } };
+  }
   const path = settingsPath(root);
   const paths = missingPaths(root, SETTINGS_FILE);
   mkdirSync(dirname(path), { recursive: true });
@@ -332,21 +333,27 @@ const removeIfEmpty = (directory: string): void => {
   }
 };
 
+export const settingsKeys = (root: string): Set<string> => {
+  const text = readSettingsText(root);
+  if (text === null) return new Set();
+  return presentKeys(text);
+};
+
 export const unregisterHooks = (
   root: string,
-  created: Created = NOTHING_CREATED,
+  createdKeys: string[] = [],
+  isOurs: IsOurs = () => false,
 ): { removed: string[]; deleted: boolean } => {
   const before = readSettingsText(root);
   if (before === null) return { removed: [], deleted: false };
-  const { text, removed } = unmergeSettingsText(before, created.keys);
+  const { text, removed } = unmergeSettingsText(before, createdKeys);
   if (text === before) return { removed, deleted: false };
   const path = settingsPath(root);
-  const ours = new Set(created.paths);
-  if (text !== EMPTY_SETTINGS || !ours.has(SETTINGS_FILE)) {
+  if (text !== EMPTY_SETTINGS || !isOurs(SETTINGS_FILE)) {
     writeFileSync(path, text);
     return { removed, deleted: false };
   }
   rmSync(path);
-  if (ours.has(dirname(SETTINGS_FILE))) removeIfEmpty(dirname(path));
+  if (isOurs(dirname(SETTINGS_FILE))) removeIfEmpty(dirname(path));
   return { removed, deleted: true };
 };

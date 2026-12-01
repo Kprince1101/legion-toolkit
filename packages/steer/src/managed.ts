@@ -136,14 +136,18 @@ export interface RemoveTarget {
   outcome: RemoveOutcome;
 }
 
+export type IsOurs = (relative: string) => boolean;
+
+const NOT_OURS: IsOurs = () => false;
+
 export const pruneCreatedParents = (
   root: string,
   relative: string,
-  created: ReadonlySet<string>,
+  isOurs: IsOurs,
 ): void => {
   for (const parent of parentsOf(relative)) {
     const directory = join(root, parent);
-    if (!created.has(parent)) return;
+    if (!isOurs(parent)) return;
     if (!existsSync(directory) || readdirSync(directory).length > 0) return;
     rmdirSync(directory);
   }
@@ -152,19 +156,19 @@ export const pruneCreatedParents = (
 export const removeManagedBlock = (
   root: string,
   relative: string,
-  created: ReadonlySet<string> = new Set(),
+  isOurs: IsOurs = NOT_OURS,
 ): RemoveTarget => {
   const path = join(root, relative);
   const remaining = unmergeBlock(readFileOrEmpty(path));
   if (remaining === null) return { path: relative, outcome: 'absent' };
   const deletable =
-    remaining.length === 0 && created.has(relative) && !isSymlink(path);
+    remaining.length === 0 && !isSymlink(path) && isOurs(relative);
   if (!deletable) {
     writeFileSync(path, remaining);
     return { path: relative, outcome: 'removed' };
   }
   rmSync(path);
-  pruneCreatedParents(root, relative, created);
+  pruneCreatedParents(root, relative, isOurs);
   return { path: relative, outcome: 'deleted' };
 };
 
