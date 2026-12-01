@@ -20,7 +20,8 @@ have it fetched from the registry on a tool call. Re-run `legion-steer init`
 to switch; it replaces the old entry.
 
 The hook runs before you approve a call, so it now checks only files inside
-the project (`$CLAUDE_PROJECT_DIR`) and outside `node_modules`. A proposed
+the project (`$CLAUDE_PROJECT_DIR`, symlinks resolved) and outside
+`node_modules`. A proposed
 write anywhere else, or a Bash command run from outside the project, is
 announced and nothing from that directory (its lint config, plugins or
 `oxlint`) is run. Its `git` calls pass `-c core.fsmonitor=false`.

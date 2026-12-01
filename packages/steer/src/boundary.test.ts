@@ -1,3 +1,11 @@
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { projectDir, untrustedPlace } from './boundary.js';
 import { evaluate } from './hook.js';
@@ -26,6 +34,25 @@ describe('untrustedPlace', () => {
     expect(
       untrustedPlace(ROOT, join(ROOT, 'node_modules', 'pkg', 'index.ts')),
     ).toBe('inside node_modules');
+  });
+
+  it('follows symlinks, so a link inside the project to code outside it is outside', () => {
+    const base = realpathSync(mkdtempSync(join(tmpdir(), 'steer-boundary-')));
+    const project = join(base, 'project');
+    const other = join(base, 'other');
+    mkdirSync(join(project, 'vendor'), { recursive: true });
+    mkdirSync(other);
+    symlinkSync(other, join(project, 'vendor', 'lib'));
+    try {
+      expect(
+        untrustedPlace(project, join(project, 'vendor', 'lib', 'x.ts')),
+      ).toBe('outside the project');
+      expect(
+        untrustedPlace(project, join(project, 'src', 'new', 'x.ts')),
+      ).toBeNull();
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
   });
 
   it('takes the project from CLAUDE_PROJECT_DIR when Claude Code sets it', () => {

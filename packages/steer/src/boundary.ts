@@ -1,11 +1,22 @@
 import { realpathSync } from 'node:fs';
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+  sep,
+} from 'node:path';
 
-const realOr = (path: string): string => {
+export const realPath = (path: string): string => {
+  const absolute = resolve(path);
   try {
-    return realpathSync(path);
+    return realpathSync(absolute);
   } catch {
-    return path;
+    const parent = dirname(absolute);
+    if (parent === absolute) return absolute;
+    return join(realPath(parent), basename(absolute));
   }
 };
 
@@ -17,7 +28,9 @@ export const projectDir = (root: string): string => {
 
 const within = (base: string, absolute: string): string | null => {
   const path = relative(base, absolute);
-  if (path.startsWith('..') || isAbsolute(path)) return null;
+  if (path === '..' || path.startsWith(`..${sep}`) || isAbsolute(path)) {
+    return null;
+  }
   return path;
 };
 
@@ -25,8 +38,7 @@ export const untrustedPlace = (
   root: string,
   absolute: string,
 ): string | null => {
-  const base = projectDir(root);
-  const inside = within(base, absolute) ?? within(realOr(base), absolute);
+  const inside = within(realPath(projectDir(root)), realPath(absolute));
   if (inside === null) return 'outside the project';
   if (inside.split(sep).includes('node_modules')) return 'inside node_modules';
   return null;

@@ -150,13 +150,22 @@ call as JSON on stdin. The before-call run is a `PreToolUse` hook, so it
 happens before Claude Code asks you to approve the call, and runs even if
 you then deny it.
 
+Because `init` writes the hook into `.claude/settings.json`, which is
+usually committed, it runs for everyone who opens the repo in Claude Code,
+not only you.
+
 Only files inside the project are checked: `$CLAUDE_PROJECT_DIR`, which
-Claude Code sets, and not under any `node_modules`. For a `.ts` or `.js`
-file outside that, or a `Bash` command whose working directory is outside
-it, the hook reads no config, runs nothing, writes nothing, and says it
-did not check. So a proposed write into a cloned third-party repo,
-vendored code or a dependency can never make it run that directory's
-`oxlint` or lint plugins. Inside the project, each run:
+Claude Code sets, and not under any `node_modules`, compared after
+resolving symlinks, so a link inside the project to a directory outside it
+counts as outside. For a `.ts` or `.js` file outside that, or a `Bash`
+command whose working directory is outside it, the hook reads no config,
+runs nothing, writes nothing, and says it did not check. So a proposed
+write into a cloned third-party repo, vendored code reached through a
+symlink, or a dependency cannot make it run that directory's `oxlint` or
+lint plugins. For a file inside the project, though, the config and
+`oxlint` lookups below walk up past the project root, so a config or
+`oxlint` in a parent directory, your home directory included, is used when
+the repo has none of its own. Inside the project, each run:
 
 - **Reads** the payload, the file being written, and the nearest oxlint
   config (`.oxlintrc.json`, `.oxlintrc.jsonc`, `oxlint.config.ts` or
