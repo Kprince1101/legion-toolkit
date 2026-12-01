@@ -83,6 +83,9 @@ export const isLintable = (filePath: string): boolean =>
 export const isLintConfig = (filePath: string): boolean =>
   LINT_CONFIGS.has(basename(filePath));
 
+export const isOxlintConfig = (filePath: string): boolean =>
+  OXLINT_CONFIGS.includes(basename(filePath));
+
 export const parsePayload = (raw: string): HookPayload => {
   try {
     return JSON.parse(raw) as HookPayload;
@@ -433,6 +436,12 @@ const evaluateFile = (
     const notices = configNotices(root, absolute);
     if (!isLintable(absolute)) {
       return allow('not a file the linter checks', notices);
+    }
+    if (isOxlintConfig(absolute)) {
+      return allow('oxlint would run a copy of this config', [
+        ...notices,
+        `${displayPath(root, absolute)} is an oxlint config, which oxlint runs, so it is linted only after it lands and never copied before you approve it`,
+      ]);
     }
     return withNotices(preWrite(root, tool, payload, absolute), notices);
   }

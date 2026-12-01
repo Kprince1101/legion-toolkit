@@ -1,6 +1,7 @@
 import {
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -89,6 +90,25 @@ describe('the hook outside the project', () => {
     });
     expect(verdict.linted).toBe(false);
     expect(verdict.notices.join('\n')).toContain('inside node_modules');
+  });
+
+  it('never copies a proposed oxlint config before the write is approved', () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'steer-config-')));
+    try {
+      const verdict = evaluate(dir, {
+        hook_event_name: 'PreToolUse',
+        tool_name: 'Write',
+        tool_input: {
+          file_path: join(dir, 'src', 'oxlint.config.ts'),
+          content: 'export default {};\n',
+        },
+      });
+      expect(verdict).toMatchObject({ action: 'allow', linted: false });
+      expect(verdict.notices.join('\n')).toContain('is an oxlint config');
+      expect(readdirSync(dir)).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('runs no git for a command whose working directory is outside the project', () => {

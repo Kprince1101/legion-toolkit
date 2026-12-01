@@ -181,14 +181,20 @@ the repo has none of its own. Inside the project, each run:
   directory (`.legion-steer-XXXXXX/`) created beside the target and deleted
   as soon as oxlint returns; for a file in a directory that does not exist
   yet, that directory is created first and removed again if it is still
-  empty. This happens before you approve the write, so a file watcher (a
-  dev server, a test runner in watch mode) can see the scratch copy for
-  that moment. After a write, `<file>` is the file itself. oxlint loads
+  empty. This happens before you approve the write, so a file watcher can
+  see the scratch copy for that moment: a dev server could load it, and a
+  test runner in watch mode could run a proposed `*.test.ts` before you
+  have approved or denied it. Stop watchers, or use `init --no-hooks`, if
+  that matters to you. A proposed oxlint config (`oxlint.config.ts` or
+  `.mts`) is never copied this way, because oxlint would run it; it is
+  linted only after it lands. After a write, `<file>` is the file itself. oxlint loads
   your config, including its `jsPlugins`, which is your code running.
 - **Runs `git`, read-only, for `Bash` calls**, to list what the command
   changed. Every call is `git -c core.fsmonitor=false ...`, so a
   repository's own config cannot make these commands run an fsmonitor
-  program. Before the command:
+  program. Anything else your git config runs for `git status` or
+  `git diff`, such as a clean filter or Git LFS, still runs, as it does
+  when you run those commands yourself. Before the command:
   - `git rev-parse --verify -q HEAD`
 
   After it:

@@ -24,7 +24,9 @@ the project (`$CLAUDE_PROJECT_DIR`, symlinks resolved) and outside
 `node_modules`. A proposed
 write anywhere else, or a Bash command run from outside the project, is
 announced and nothing from that directory (its lint config, plugins or
-`oxlint`) is run. Its `git` calls pass `-c core.fsmonitor=false`.
+`oxlint`) is run. Its `git` calls pass `-c core.fsmonitor=false`. A proposed
+`oxlint.config.ts` or `.mts` is no longer copied and linted before approval,
+since oxlint would run it; it is linted after it lands.
 
 Hook state moves to a per-user `legion-steer-<uid>` directory in the temp
 folder, created `0700` with `0600` files, and a directory there that is a
